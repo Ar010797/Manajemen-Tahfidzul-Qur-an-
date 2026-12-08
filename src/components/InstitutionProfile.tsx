@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, Upload, Save, CheckCircle, RefreshCw } from 'lucide-react';
+import { Settings, Upload, Save, RefreshCw, Trash2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { storage } from '../services/storage';
 import { db } from '../services/firebase';
@@ -69,40 +69,55 @@ export default function InstitutionProfile() {
   }, []);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, field: 'logo' | 'watermark' | 'principal_signature' | 'coordinator_signature' | 'logo_mts' | 'principal_signature_mts' | 'coordinator_signature_mts') => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const MAX_WIDTH = 512;
-          const MAX_HEIGHT = 512;
-          let width = img.width;
-          let height = img.height;
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
 
-          if (width > height) {
-            if (width > MAX_WIDTH) {
-              height *= MAX_WIDTH / width;
-              width = MAX_WIDTH;
-            }
-          } else {
-            if (height > MAX_HEIGHT) {
-              width *= MAX_HEIGHT / height;
-              height = MAX_HEIGHT;
-            }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = reader.result as string;
+      if (!result) return;
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const MAX_WIDTH = 512;
+        const MAX_HEIGHT = 512;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > height) {
+          if (width > MAX_WIDTH) {
+            height = Math.round(height * (MAX_WIDTH / width));
+            width = MAX_WIDTH;
           }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, width, height);
-          const dataUrl = canvas.toDataURL('image/png', 0.8);
-          setProfile(prev => ({ ...prev, [field]: dataUrl }));
-        };
-        img.src = reader.result as string;
+        } else {
+          if (height > MAX_HEIGHT) {
+            width = Math.round(width * (MAX_HEIGHT / height));
+            height = MAX_HEIGHT;
+          }
+        }
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+        }
+        const dataUrl = canvas.toDataURL('image/png', 0.85);
+        setProfile(prev => ({ ...prev, [field]: dataUrl }));
       };
-      reader.readAsDataURL(file);
-    }
+      img.onerror = () => {
+        setProfile(prev => ({ ...prev, [field]: result }));
+      };
+      img.src = result;
+    };
+    reader.readAsDataURL(file);
+    // Reset input value so uploading the same filename again still triggers onChange
+    input.value = '';
+  };
+
+  const handleClearImage = (field: 'logo' | 'watermark' | 'principal_signature' | 'coordinator_signature' | 'logo_mts' | 'principal_signature_mts' | 'coordinator_signature_mts') => {
+    setProfile(prev => ({ ...prev, [field]: '' }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -127,13 +142,17 @@ export default function InstitutionProfile() {
            });
         }
 
+        const nowIso = new Date().toISOString();
+        localStorage.setItem('localUpdatedAt', nowIso);
+        localStorage.setItem(`localUpdatedAt_${usernameId}`, nowIso);
+
         batch.set(doc(db, 'syncs', usernameId), {
            username,
            isCompressed: true,
            isChunked: true,
            numChunks,
-           updatedAt: new Date().toISOString()
-        });
+           updatedAt: nowIso
+        }, { merge: true });
         await batch.commit();
         alert('Profil lembaga berhasil diperbarui!');
     } catch (err) {
@@ -389,85 +408,134 @@ export default function InstitutionProfile() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-8 border-t border-stone-100">
-            <div className="space-y-4">
-              <label className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">Logo Lembaga (Kop Surat SD/Umum)</label>
-              <div className="flex items-center gap-6">
-                <div className="w-24 h-24 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden">
-                  {profile.logo ? <img src={profile.logo} alt="Logo" className="w-full h-full object-contain" /> : <Upload className="text-stone-300" />}
+            <div className="space-y-4 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="upload-logo-sd" className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">Logo Lembaga (Kop Surat SD/Umum)</label>
+                {profile.logo && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearImage('logo')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-500 hover:text-red-700"
+                  >
+                    <Trash2 size={12} /> Hapus
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-24 h-24 shrink-0 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden p-1">
+                  {profile.logo ? <img src={profile.logo} alt="Logo SD" className="w-full h-full object-contain" /> : <Upload className="text-stone-300" />}
                 </div>
-                <input 
+                <input
+                  id="upload-logo-sd"
                   type="file"
                   accept="image/*"
                   onChange={e => handleFileUpload(e, 'logo')}
                   className={cn(
-                    "text-sm text-stone-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
+                    "w-full min-w-0 text-xs text-stone-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
                     `file:${theme.lightBg} file:${theme.lightText} hover:file:opacity-80`
                   )}
                 />
               </div>
             </div>
 
-            <div className="space-y-4">
-              <label className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">Logo Lembaga (Kop Surat Tsanawiyah/MTS)</label>
-              <div className="flex items-center gap-6">
-                <div className="w-24 h-24 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden">
+            <div className="space-y-4 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="upload-logo-mts" className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">Logo Lembaga (Kop Surat Tsanawiyah/MTS)</label>
+                {profile.logo_mts && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearImage('logo_mts')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-500 hover:text-red-700"
+                  >
+                    <Trash2 size={12} /> Hapus
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-24 h-24 shrink-0 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden p-1">
                   {profile.logo_mts ? <img src={profile.logo_mts} alt="Logo MTS" className="w-full h-full object-contain" /> : <Upload className="text-stone-300" />}
                 </div>
-                <input 
+                <input
+                  id="upload-logo-mts"
                   type="file"
                   accept="image/*"
                   onChange={e => handleFileUpload(e, 'logo_mts')}
                   className={cn(
-                    "text-sm text-stone-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
+                    "w-full min-w-0 text-xs text-stone-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
                     `file:${theme.lightBg} file:${theme.lightText} hover:file:opacity-80`
                   )}
                 />
               </div>
             </div>
 
-            <div className="space-y-4">
-              <label className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">Watermark Rapor</label>
-              <div className="flex items-center gap-6">
-                <div className="w-24 h-24 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden">
+            <div className="space-y-4 min-w-0 md:col-span-2">
+              <div className="flex items-center justify-between gap-2 max-w-md">
+                <label htmlFor="upload-watermark" className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">Watermark Rapor</label>
+                {profile.watermark && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearImage('watermark')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-500 hover:text-red-700"
+                  >
+                    <Trash2 size={12} /> Hapus
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-4 min-w-0 max-w-md">
+                <div className="w-24 h-24 shrink-0 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden p-1">
                   {profile.watermark ? <img src={profile.watermark} alt="Watermark" className="w-full h-full object-contain opacity-50" /> : <Upload className="text-stone-300" />}
                 </div>
-                <input 
+                <input
+                  id="upload-watermark"
                   type="file"
                   accept="image/*"
                   onChange={e => handleFileUpload(e, 'watermark')}
                   className={cn(
-                    "text-sm text-stone-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
+                    "w-full min-w-0 text-xs text-stone-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
                     `file:${theme.lightBg} file:${theme.lightText} hover:file:opacity-80`
                   )}
                 />
               </div>
             </div>
+          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-8 border-t border-stone-100">
-            <div className="space-y-4">
-              <label className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">TTD Kepala Sekolah (SD/Umum)</label>
-              <div className="flex items-center gap-6">
-                <div className="w-24 h-24 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden">
-                  {profile.principal_signature ? <img src={profile.principal_signature} alt="TTD Kepsek" className="w-full h-full object-contain" /> : <Upload className="text-stone-300" />}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-8 border-t border-stone-100">
+            <div className="space-y-4 min-w-0 bg-stone-50/70 p-4 rounded-2xl border border-stone-200/80">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="upload-principal-sig-sd" className="text-xs font-bold text-stone-600 uppercase tracking-wider">TTD Kepala Sekolah (SD/Umum)</label>
+                {profile.principal_signature && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearImage('principal_signature')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-500 hover:text-red-700 shrink-0"
+                  >
+                    <Trash2 size={12} /> Hapus
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-24 h-24 shrink-0 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden p-1">
+                  {profile.principal_signature ? <img src={profile.principal_signature} alt="TTD Kepsek SD" className="w-full h-full object-contain" /> : <Upload className="text-stone-300" />}
                 </div>
-                <div className="flex-1 space-y-4">
-                  <input 
+                <div className="flex-1 min-w-0 space-y-3">
+                  <input
+                    id="upload-principal-sig-sd"
                     type="file"
                     accept="image/*"
                     onChange={e => handleFileUpload(e, 'principal_signature')}
                     className={cn(
-                      "text-sm text-stone-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
+                      "w-full min-w-0 text-xs text-stone-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
                       `file:${theme.lightBg} file:${theme.lightText} hover:file:opacity-80`
                     )}
                   />
                   <div className="space-y-1">
                     <div className="flex justify-between text-[10px]">
-                      <span className="text-stone-400 font-bold uppercase tracking-wider">Ukuran TTD: {profile.principal_signature_size || 80}px</span>
+                      <span className="text-stone-500 font-bold uppercase tracking-wider">Ukuran TTD: {profile.principal_signature_size || 80}px</span>
                     </div>
-                    <input 
+                    <input
                       type="range" min="40" max="300" step="10"
                       value={profile.principal_signature_size || 80}
-                      onChange={e => setProfile({...profile, principal_signature_size: parseInt(e.target.value)})}
+                      onChange={e => setProfile(prev => ({ ...prev, principal_signature_size: parseInt(e.target.value, 10) }))}
                       className="w-full accent-emerald-600 h-1 bg-stone-200 rounded-lg appearance-none cursor-pointer"
                     />
                   </div>
@@ -475,30 +543,42 @@ export default function InstitutionProfile() {
               </div>
             </div>
 
-            <div className="space-y-4">
-              <label className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">TTD Kepala Sekolah (MTS)</label>
-              <div className="flex items-center gap-6">
-                <div className="w-24 h-24 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden">
+            <div className="space-y-4 min-w-0 bg-stone-50/70 p-4 rounded-2xl border border-stone-200/80">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="upload-principal-sig-mts" className="text-xs font-bold text-stone-600 uppercase tracking-wider">TTD Kepala Sekolah (MTS)</label>
+                {profile.principal_signature_mts && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearImage('principal_signature_mts')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-500 hover:text-red-700 shrink-0"
+                  >
+                    <Trash2 size={12} /> Hapus
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-24 h-24 shrink-0 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden p-1">
                   {profile.principal_signature_mts ? <img src={profile.principal_signature_mts} alt="TTD Kepsek MTS" className="w-full h-full object-contain" /> : <Upload className="text-stone-300" />}
                 </div>
-                <div className="flex-1 space-y-4">
-                  <input 
+                <div className="flex-1 min-w-0 space-y-3">
+                  <input
+                    id="upload-principal-sig-mts"
                     type="file"
                     accept="image/*"
                     onChange={e => handleFileUpload(e, 'principal_signature_mts')}
                     className={cn(
-                      "text-sm text-stone-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
+                      "w-full min-w-0 text-xs text-stone-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
                       `file:${theme.lightBg} file:${theme.lightText} hover:file:opacity-80`
                     )}
                   />
                   <div className="space-y-1">
                     <div className="flex justify-between text-[10px]">
-                      <span className="text-stone-400 font-bold uppercase tracking-wider">Ukuran TTD: {profile.principal_signature_size_mts || 80}px</span>
+                      <span className="text-stone-500 font-bold uppercase tracking-wider">Ukuran TTD: {profile.principal_signature_size_mts || 80}px</span>
                     </div>
-                    <input 
+                    <input
                       type="range" min="40" max="300" step="10"
                       value={profile.principal_signature_size_mts || 80}
-                      onChange={e => setProfile({...profile, principal_signature_size_mts: parseInt(e.target.value)})}
+                      onChange={e => setProfile(prev => ({ ...prev, principal_signature_size_mts: parseInt(e.target.value, 10) }))}
                       className="w-full accent-emerald-600 h-1 bg-stone-200 rounded-lg appearance-none cursor-pointer"
                     />
                   </div>
@@ -506,30 +586,42 @@ export default function InstitutionProfile() {
               </div>
             </div>
 
-            <div className="space-y-4">
-              <label className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">TTD Koordinator Tahfidz (SD/Umum)</label>
-              <div className="flex items-center gap-6">
-                <div className="w-24 h-24 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden">
-                  {profile.coordinator_signature ? <img src={profile.coordinator_signature} alt="TTD Koord" className="w-full h-full object-contain" /> : <Upload className="text-stone-300" />}
+            <div className="space-y-4 min-w-0 bg-stone-50/70 p-4 rounded-2xl border border-stone-200/80">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="upload-coordinator-sig-sd" className="text-xs font-bold text-stone-600 uppercase tracking-wider">TTD Koordinator Tahfidz (SD/Umum)</label>
+                {profile.coordinator_signature && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearImage('coordinator_signature')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-500 hover:text-red-700 shrink-0"
+                  >
+                    <Trash2 size={12} /> Hapus
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-24 h-24 shrink-0 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden p-1">
+                  {profile.coordinator_signature ? <img src={profile.coordinator_signature} alt="TTD Koord SD" className="w-full h-full object-contain" /> : <Upload className="text-stone-300" />}
                 </div>
-                <div className="flex-1 space-y-4">
-                  <input 
+                <div className="flex-1 min-w-0 space-y-3">
+                  <input
+                    id="upload-coordinator-sig-sd"
                     type="file"
                     accept="image/*"
                     onChange={e => handleFileUpload(e, 'coordinator_signature')}
                     className={cn(
-                      "text-sm text-stone-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
+                      "w-full min-w-0 text-xs text-stone-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
                       `file:${theme.lightBg} file:${theme.lightText} hover:file:opacity-80`
                     )}
                   />
                   <div className="space-y-1">
                     <div className="flex justify-between text-[10px]">
-                      <span className="text-stone-400 font-bold uppercase tracking-wider">Ukuran TTD: {profile.coordinator_signature_size || 80}px</span>
+                      <span className="text-stone-500 font-bold uppercase tracking-wider">Ukuran TTD: {profile.coordinator_signature_size || 80}px</span>
                     </div>
-                    <input 
+                    <input
                       type="range" min="40" max="300" step="10"
                       value={profile.coordinator_signature_size || 80}
-                      onChange={e => setProfile({...profile, coordinator_signature_size: parseInt(e.target.value)})}
+                      onChange={e => setProfile(prev => ({ ...prev, coordinator_signature_size: parseInt(e.target.value, 10) }))}
                       className="w-full accent-emerald-600 h-1 bg-stone-200 rounded-lg appearance-none cursor-pointer"
                     />
                   </div>
@@ -537,37 +629,48 @@ export default function InstitutionProfile() {
               </div>
             </div>
 
-            <div className="space-y-4">
-              <label className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">TTD Koordinator Tahfidz (MTS)</label>
-              <div className="flex items-center gap-6">
-                <div className="w-24 h-24 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden">
+            <div className="space-y-4 min-w-0 bg-stone-50/70 p-4 rounded-2xl border border-stone-200/80">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="upload-coordinator-sig-mts" className="text-xs font-bold text-stone-600 uppercase tracking-wider">TTD Koordinator Tahfidz (MTS)</label>
+                {profile.coordinator_signature_mts && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearImage('coordinator_signature_mts')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-500 hover:text-red-700 shrink-0"
+                  >
+                    <Trash2 size={12} /> Hapus
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-24 h-24 shrink-0 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden p-1">
                   {profile.coordinator_signature_mts ? <img src={profile.coordinator_signature_mts} alt="TTD Koord MTS" className="w-full h-full object-contain" /> : <Upload className="text-stone-300" />}
                 </div>
-                <div className="flex-1 space-y-4">
-                  <input 
+                <div className="flex-1 min-w-0 space-y-3">
+                  <input
+                    id="upload-coordinator-sig-mts"
                     type="file"
                     accept="image/*"
                     onChange={e => handleFileUpload(e, 'coordinator_signature_mts')}
                     className={cn(
-                      "text-sm text-stone-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
+                      "w-full min-w-0 text-xs text-stone-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
                       `file:${theme.lightBg} file:${theme.lightText} hover:file:opacity-80`
                     )}
                   />
                   <div className="space-y-1">
                     <div className="flex justify-between text-[10px]">
-                      <span className="text-stone-400 font-bold uppercase tracking-wider">Ukuran TTD: {profile.coordinator_signature_size_mts || 80}px</span>
+                      <span className="text-stone-500 font-bold uppercase tracking-wider">Ukuran TTD: {profile.coordinator_signature_size_mts || 80}px</span>
                     </div>
-                    <input 
+                    <input
                       type="range" min="40" max="300" step="10"
                       value={profile.coordinator_signature_size_mts || 80}
-                      onChange={e => setProfile({...profile, coordinator_signature_size_mts: parseInt(e.target.value)})}
+                      onChange={e => setProfile(prev => ({ ...prev, coordinator_signature_size_mts: parseInt(e.target.value, 10) }))}
                       className="w-full accent-emerald-600 h-1 bg-stone-200 rounded-lg appearance-none cursor-pointer"
                     />
                   </div>
                 </div>
               </div>
             </div>
-          </div>
           </div>
 
           <button 

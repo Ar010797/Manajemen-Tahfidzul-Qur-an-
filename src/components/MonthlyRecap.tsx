@@ -6,7 +6,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as htmlToImage from 'html-to-image';
 import { motion, AnimatePresence } from 'motion/react';
-import { cn } from '../lib/utils';
+import { cn, isMtsHalaqoh } from '../lib/utils';
 import { storage } from '../services/storage';
 
 import { parseAndCalculateTotalHafalan } from '../lib/quranUtils';
@@ -175,21 +175,43 @@ export default function MonthlyRecap() {
   const [showUmmi, setShowUmmi] = useState(true);
   const [themeColor, setThemeColor] = useState('emerald');
 
+  const currentHalaqohName = halaqohs.find(h => h.id == selectedHalaqoh)?.name || '';
+  const isMts = isMtsHalaqoh(currentHalaqohName);
+
   useEffect(() => {
     const inst = storage.getInstitution();
     setThemeColor(inst.theme_color || 'emerald');
-    setPrincipalSigSize(inst.principal_signature_size || 80);
-    setCoordinatorSigSize(inst.coordinator_signature_size || 80);
+    setInstitution(inst);
   }, []);
+
+  useEffect(() => {
+    if (!institution) return;
+    const pSize = isMts
+      ? (institution.principal_signature_size_mts ?? institution.principal_signature_size ?? 80)
+      : (institution.principal_signature_size ?? 80);
+    const cSize = isMts
+      ? (institution.coordinator_signature_size_mts ?? institution.coordinator_signature_size ?? 80)
+      : (institution.coordinator_signature_size ?? 80);
+    setPrincipalSigSize(pSize);
+    setCoordinatorSigSize(cSize);
+  }, [isMts, institution]);
 
   const handlePrincipalSigSizeChange = (newSize: number) => {
     setPrincipalSigSize(newSize);
-    storage.updateInstitution({ principal_signature_size: newSize });
+    const update = isMts
+      ? { principal_signature_size_mts: newSize }
+      : { principal_signature_size: newSize };
+    storage.updateInstitution(update);
+    setInstitution((prev: any) => (prev ? { ...prev, ...update } : prev));
   };
 
   const handleCoordinatorSigSizeChange = (newSize: number) => {
     setCoordinatorSigSize(newSize);
-    storage.updateInstitution({ coordinator_signature_size: newSize });
+    const update = isMts
+      ? { coordinator_signature_size_mts: newSize }
+      : { coordinator_signature_size: newSize };
+    storage.updateInstitution(update);
+    setInstitution((prev: any) => (prev ? { ...prev, ...update } : prev));
   };
 
   useEffect(() => {
@@ -729,11 +751,15 @@ export default function MonthlyRecap() {
   const maxActiveDays = recapData.length > 0 ? Math.max(...recapData.map(s => s.activeDays.size)) : 0;
   const activeDaysCount = storage.getActiveDays(selectedMonth, selectedHalaqoh);
 
-  const currentHalaqohName = halaqohs.find(h => h.id == selectedHalaqoh)?.name || '';
-  const isMts = /mts|tsanawiyah|\b[789]\b|\bvii\b|\bviii\b|\bix\b/i.test(currentHalaqohName);
   const instLogo = isMts && institution?.logo_mts ? institution.logo_mts : institution?.logo;
   const instName = isMts && institution?.name_mts ? institution.name_mts : institution?.name;
   const instPrincipal = isMts && institution?.principal_name_mts ? institution.principal_name_mts : institution?.principal_name;
+  const instPrincipalSig = isMts
+    ? (institution?.principal_signature_mts || '')
+    : (institution?.principal_signature || '');
+  const instCoordinatorSig = isMts
+    ? (institution?.coordinator_signature_mts || institution?.coordinator_signature || '')
+    : (institution?.coordinator_signature || '');
 
   const theme = {
     text: themeColor === 'emerald' ? 'text-emerald-600' :
@@ -1211,7 +1237,7 @@ export default function MonthlyRecap() {
                 <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-10 w-full">
                   <div className="space-y-4">
                     <div className="flex justify-between items-end">
-                      <span className="text-[10px] font-display font-black text-stone-400 uppercase tracking-widest">KEPALA SEKOLAH</span>
+                      <span className="text-[10px] font-display font-black text-stone-400 uppercase tracking-widest">KEPALA SEKOLAH ({isMts ? 'MTS' : 'SD'})</span>
                       <span className="font-display font-black text-sm text-stone-900">{principalSigSize}PX</span>
                     </div>
                     <div className="flex items-center gap-4">
@@ -1223,7 +1249,7 @@ export default function MonthlyRecap() {
                         min="40" 
                         max="300" 
                         value={principalSigSize} 
-                        onChange={e => handlePrincipalSigSizeChange(parseInt(e.target.value))}
+                        onChange={e => handlePrincipalSigSizeChange(parseInt(e.target.value, 10))}
                         className="flex-1 h-2 bg-white rounded-lg appearance-none cursor-pointer accent-stone-950"
                       />
                        <button onClick={() => handlePrincipalSigSizeChange(Math.min(300, principalSigSize + 10))} className="p-2 bg-white rounded-xl shadow-sm text-stone-400 hover:text-stone-900 active:scale-95 transition-all">
@@ -1233,7 +1259,7 @@ export default function MonthlyRecap() {
                   </div>
                   <div className="space-y-4">
                     <div className="flex justify-between items-end">
-                      <span className="text-[10px] font-display font-black text-stone-400 uppercase tracking-widest">KOORDINATOR TAHFIDZ</span>
+                      <span className="text-[10px] font-display font-black text-stone-400 uppercase tracking-widest">KOORDINATOR TAHFIDZ ({isMts ? 'MTS' : 'SD'})</span>
                       <span className="font-display font-black text-sm text-stone-900">{coordinatorSigSize}PX</span>
                     </div>
                     <div className="flex items-center gap-4">
@@ -1395,10 +1421,10 @@ export default function MonthlyRecap() {
                       <p className="mb-0">Mengetahui,</p>
                       <p className="mb-4">Kepala Sekolah</p>
                       <div className="relative flex items-center justify-center h-[100px] w-full mb-2">
-                        {institution?.principal_signature && (
+                        {instPrincipalSig && (
                           <img 
-                            src={institution.principal_signature} 
-                            alt="Principal Signature" 
+                            src={instPrincipalSig} 
+                            alt={`Principal Signature ${isMts ? 'MTS' : 'SD'}`}
                             crossOrigin="anonymous"
                             className="object-contain" 
                             style={{ height: `${principalSigSize}px`, width: 'auto' }} 
@@ -1411,10 +1437,10 @@ export default function MonthlyRecap() {
                       <p className="invisible mb-0">.</p>
                       <p className="mb-4">Koordinator Tahfidz,</p>
                       <div className="relative flex items-center justify-center h-[100px] w-full mb-2">
-                        {institution?.coordinator_signature && (
+                        {instCoordinatorSig && (
                           <img 
-                            src={institution.coordinator_signature} 
-                            alt="Coordinator Signature" 
+                            src={instCoordinatorSig} 
+                            alt={`Coordinator Signature ${isMts ? 'MTS' : 'SD'}`}
                             crossOrigin="anonymous"
                             className="object-contain" 
                             style={{ height: `${coordinatorSigSize}px`, width: 'auto' }} 

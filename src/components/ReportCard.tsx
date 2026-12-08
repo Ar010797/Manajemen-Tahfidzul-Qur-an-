@@ -6,7 +6,7 @@ import { id } from 'date-fns/locale';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as htmlToImage from 'html-to-image';
-import { cn } from '../lib/utils';
+import { cn, isMtsHalaqoh } from '../lib/utils';
 import { storage } from '../services/storage';
 import ConfirmModal from './ConfirmModal';
 
@@ -29,21 +29,42 @@ export default function ReportCard() {
   const [editingExam, setEditingExam] = useState<{ type: 'ummi' | 'hafalan', data: any } | null>(null);
   const [themeColor, setThemeColor] = useState('emerald');
 
+  const isMts = selectedStudent ? isMtsHalaqoh(selectedStudent.halaqoh_name) : false;
+
   useEffect(() => {
     const inst = storage.getInstitution();
     setThemeColor(inst.theme_color || 'emerald');
-    if (inst.principal_signature_size) setPrincipalSigSize(inst.principal_signature_size);
-    if (inst.coordinator_signature_size) setCoordinatorSigSize(inst.coordinator_signature_size);
+    setInstitution(inst);
   }, []);
+
+  useEffect(() => {
+    if (!institution) return;
+    const pSize = isMts
+      ? (institution.principal_signature_size_mts ?? institution.principal_signature_size ?? 80)
+      : (institution.principal_signature_size ?? 80);
+    const cSize = isMts
+      ? (institution.coordinator_signature_size_mts ?? institution.coordinator_signature_size ?? 80)
+      : (institution.coordinator_signature_size ?? 80);
+    setPrincipalSigSize(pSize);
+    setCoordinatorSigSize(cSize);
+  }, [isMts, institution]);
 
   const handlePrincipalSigSizeChange = (newSize: number) => {
     setPrincipalSigSize(newSize);
-    storage.updateInstitution({ principal_signature_size: newSize });
+    const update = isMts
+      ? { principal_signature_size_mts: newSize }
+      : { principal_signature_size: newSize };
+    storage.updateInstitution(update);
+    setInstitution((prev: any) => (prev ? { ...prev, ...update } : prev));
   };
 
   const handleCoordinatorSigSizeChange = (newSize: number) => {
     setCoordinatorSigSize(newSize);
-    storage.updateInstitution({ coordinator_signature_size: newSize });
+    const update = isMts
+      ? { coordinator_signature_size_mts: newSize }
+      : { coordinator_signature_size: newSize };
+    storage.updateInstitution(update);
+    setInstitution((prev: any) => (prev ? { ...prev, ...update } : prev));
   };
 
   useEffect(() => {
@@ -853,11 +874,16 @@ export default function ReportCard() {
             'accent-slate-600',
   };
 
-  const isMts = selectedStudent ? /mts|tsanawiyah|\b[789]\b|\bvii\b|\bviii\b|\bix\b/i.test(selectedStudent.halaqoh_name || '') : false;
   const instLogo = isMts && institution?.logo_mts ? institution.logo_mts : institution?.logo;
   const instName = isMts && institution?.name_mts ? institution.name_mts : institution?.name;
   const instAddress = isMts && institution?.address_mts ? institution.address_mts : institution?.address;
   const instPrincipal = isMts && institution?.principal_name_mts ? institution.principal_name_mts : institution?.principal_name;
+  const instPrincipalSig = isMts
+    ? (institution?.principal_signature_mts || '')
+    : (institution?.principal_signature || '');
+  const instCoordinatorSig = isMts
+    ? (institution?.coordinator_signature_mts || institution?.coordinator_signature || '')
+    : (institution?.coordinator_signature || '');
 
   return (
     <div className="flex flex-col lg:grid lg:grid-cols-12 gap-8 font-sans">
@@ -1169,7 +1195,7 @@ export default function ReportCard() {
                 <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-8 w-full">
                   <div className="space-y-2">
                     <div className="flex justify-between items-center text-[10px] font-display font-black text-white/40 tracking-widest uppercase">
-                      <span>KEPALA SEKOLAH</span>
+                      <span>KEPALA SEKOLAH ({isMts ? 'MTS' : 'SD'})</span>
                       <span className="text-white font-bold">{principalSigSize}PX</span>
                     </div>
                     <input 
@@ -1177,13 +1203,13 @@ export default function ReportCard() {
                       min="40" 
                       max="300" 
                       value={principalSigSize} 
-                      onChange={e => handlePrincipalSigSizeChange(parseInt(e.target.value))}
+                      onChange={e => handlePrincipalSigSizeChange(parseInt(e.target.value, 10))}
                       className="w-full h-1.5 bg-white/10 rounded-lg appearance-none cursor-pointer accent-white"
                     />
                   </div>
                   <div className="space-y-2">
                     <div className="flex justify-between items-center text-[10px] font-display font-black text-white/40 tracking-widest uppercase">
-                      <span>KOORDINATOR</span>
+                      <span>KOORDINATOR ({isMts ? 'MTS' : 'SD'})</span>
                       <span className="text-white font-bold">{coordinatorSigSize}PX</span>
                     </div>
                     <input 
@@ -1321,10 +1347,10 @@ export default function ReportCard() {
                       <p className="mb-0.5">Mengetahui,</p>
                       <p className="mb-4">Kepala Sekolah</p>
                       <div className="relative flex items-center justify-center h-[50px] w-full mb-2">
-                        {institution?.principal_signature && (
+                        {instPrincipalSig && (
                           <img 
-                            src={institution.principal_signature} 
-                            alt="Principal Signature" 
+                            src={instPrincipalSig} 
+                            alt={`Principal Signature ${isMts ? 'MTS' : 'SD'}`}
                             crossOrigin="anonymous"
                             className="object-contain" 
                             style={{ height: `${principalSigSize}px`, width: 'auto' }} 
@@ -1339,11 +1365,11 @@ export default function ReportCard() {
                       </p>
                       <p className="mb-4">Koordinator Tahfidz,</p>
                       <div className="relative flex items-center justify-center h-[50px] w-full mb-2">
-                        {institution?.coordinator_signature && (
+                        {instCoordinatorSig && (
                           <img 
-                            src={institution.coordinator_signature} 
-                            alt="Coordinator Signature" 
-                            crossOrigin="anonymous" 
+                            src={instCoordinatorSig} 
+                            alt={`Coordinator Signature ${isMts ? 'MTS' : 'SD'}`}
+                            crossOrigin="anonymous"
                             className="object-contain" 
                             style={{ height: `${coordinatorSigSize}px`, width: 'auto' }} 
                           />

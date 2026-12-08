@@ -83,7 +83,9 @@ const defaultData: DataSchema = {
     reminder_enabled: false,
     reminder_time: "15:00",
     principal_signature_size: 80,
-    coordinator_signature_size: 80
+    coordinator_signature_size: 80,
+    principal_signature_size_mts: 80,
+    coordinator_signature_size_mts: 80
   },
   halaqoh: [],
   students: [],
