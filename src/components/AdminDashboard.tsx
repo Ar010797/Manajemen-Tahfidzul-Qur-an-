@@ -33,10 +33,12 @@ import {
   fetchAllGuruAccounts,
   upsertGuruAccount,
   updateGuruPassword,
+  approveGuruAccount,
   removeGuruAccountCredential,
   normalizeUsernameId
 } from '../services/guruAccounts';
 import { cn } from '../lib/utils';
+import { UserCheck } from 'lucide-react';
 
 interface UnifiedGuruRow {
   usernameId: string;
@@ -46,6 +48,17 @@ interface UnifiedGuruRow {
   localData: any | null;
   lastSyncAt: string | null;
 }
+
+const hasMeaningfulGuruData = (data: any): boolean => {
+  if (!data || typeof data !== 'object') return false;
+  return Boolean(
+    (Array.isArray(data.students) && data.students.length > 0) ||
+    (Array.isArray(data.halaqoh) && data.halaqoh.length > 0) ||
+    (Array.isArray(data.daily_deposits) && data.daily_deposits.length > 0) ||
+    (Array.isArray(data.exams_hafalan) && data.exams_hafalan.length > 0) ||
+    (Array.isArray(data.exams_ummi) && data.exams_ummi.length > 0)
+  );
+};
 
 const generateEasyPassword = () => {
   const num = Math.floor(1000 + Math.random() * 9000);
@@ -64,6 +77,7 @@ export const AdminDashboard: React.FC = () => {
   const [impersonateTarget, setImpersonateTarget] = useState<string | null>(null);
 
   // Account Manager UI States
+  const [accountFilterTab, setAccountFilterTab] = useState<'active' | 'pending'>('active');
   const [accountSearch, setAccountSearch] = useState('');
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -173,7 +187,7 @@ export const AdminDashboard: React.FC = () => {
     fetchGlobalData();
   }, []);
 
-  // Gather any local tahfidz_data_* partitions on this browser so Admin can also see local guru data
+  // Gather any meaningful local tahfidz_data_* partitions on this browser
   const localGuruPartitions = useMemo(() => {
     const result: Record<string, { username: string; data: any }> = {};
     if (typeof localStorage === 'undefined') return result;
@@ -185,7 +199,7 @@ export const AdminDashboard: React.FC = () => {
         if (uid === 'admin' || uid === 'default' || !uid) continue;
         try {
           const parsed = safeJsonParse(localStorage.getItem(key) || '');
-          if (parsed && typeof parsed === 'object') {
+          if (parsed && typeof parsed === 'object' && (hasMeaningfulGuruData(parsed) || guruAccounts[uid])) {
             result[uid] = { username: uname, data: parsed };
           }
         } catch {
@@ -196,7 +210,7 @@ export const AdminDashboard: React.FC = () => {
     return result;
   }, [globalData, guruAccounts]);
 
-  // Unified list of all teachers across Accounts Registry, Cloud Syncs, and Local Partitions
+  // Unified list of all teachers across Accounts Registry, Cloud Syncs, and Meaningful Local Partitions
   const unifiedGuruRows = useMemo<UnifiedGuruRow[]>(() => {
     const map: Record<string, UnifiedGuruRow> = {};
 
@@ -245,15 +259,36 @@ export const AdminDashboard: React.FC = () => {
     return Object.values(map).sort((a, b) => a.displayName.localeCompare(b.displayName));
   }, [guruAccounts, globalData, syncMetadata, localGuruPartitions]);
 
+  // Active accounts strictly exclude unapproved, non-admin-registered, or empty unapproved accounts
+  const activeGuruRows = useMemo(() => {
+    return unifiedGuruRows.filter(row => {
+      const acc = row.account;
+      if (!acc) return false;
+      return acc.approved === true && acc.registeredByAdmin === true;
+    });
+  }, [unifiedGuruRows]);
+
+  const pendingGuruRows = useMemo(() => {
+    return unifiedGuruRows.filter(row => {
+      const acc = row.account;
+      const isApproved = Boolean(acc && acc.approved === true && acc.registeredByAdmin === true);
+      if (isApproved) return false;
+      // Show in pending list so Admin can either approve or remove them
+      const hasData = hasMeaningfulGuruData(row.cloudData) || hasMeaningfulGuruData(row.localData);
+      return Boolean(acc || hasData);
+    });
+  }, [unifiedGuruRows]);
+
   const filteredAccountRows = useMemo(() => {
+    const base = accountFilterTab === 'active' ? activeGuruRows : pendingGuruRows;
     const q = accountSearch.trim().toLowerCase();
-    if (!q) return unifiedGuruRows;
-    return unifiedGuruRows.filter(
+    if (!q) return base;
+    return base.filter(
       r =>
         r.displayName.toLowerCase().includes(q) ||
         (r.account?.note && r.account.note.toLowerCase().includes(q))
     );
-  }, [unifiedGuruRows, accountSearch]);
+  }, [accountFilterTab, activeGuruRows, pendingGuruRows, accountSearch]);
 
   const copyText = async (text: string, keyId: string, label: string) => {
     try {
@@ -284,11 +319,14 @@ export const AdminDashboard: React.FC = () => {
       const { account, cloudSynced } = await upsertGuruAccount({
         username: cleanUser,
         password: cleanPass,
-        note: newAccountForm.note
+        note: newAccountForm.note,
+        byAdmin: true,
+        approved: true
       });
       setGuruAccounts(prev => ({ ...prev, [account.usernameId]: account }));
       setNewAccountForm({ username: '', password: '', note: '' });
       setIsAddModalOpen(false);
+      setAccountFilterTab('active');
       setToast({
         type: 'success',
         message: cloudSynced
@@ -322,7 +360,9 @@ export const AdminDashboard: React.FC = () => {
       const { account, cloudSynced } = await upsertGuruAccount({
         username: editPasswordTarget.displayName,
         password: cleanPass,
-        note: editNoteValue
+        note: editNoteValue,
+        byAdmin: true,
+        approved: true
       });
       setGuruAccounts(prev => ({ ...prev, [account.usernameId]: account }));
       setEditPasswordTarget(null);
@@ -383,6 +423,28 @@ export const AdminDashboard: React.FC = () => {
       `Status Data Terakhir : Aman (${studentCount} Santri, ${halaqohCount} Halaqoh, ${depositCount} Setoran)\n\n` +
       `Silakan masuk kembali melalui halaman login Guru Halaqoh menggunakan username dan password di atas. Data Anda otomatis terjaga.`;
     copyText(text, `recover_wa_${row.usernameId}`, 'Pesan pemulihan WA');
+  };
+
+  const handleApproveAccount = async (row: UnifiedGuruRow) => {
+    if (!row.account?.password) {
+      setEditPasswordTarget(row);
+      setEditPasswordValue(generateEasyPassword());
+      setEditNoteValue(row.account?.note || '');
+      return;
+    }
+    setIsSavingAccount(true);
+    try {
+      const { account, cloudSynced } = await approveGuruAccount(row.displayName);
+      setGuruAccounts(prev => ({ ...prev, [account.usernameId]: account }));
+      setToast({
+        type: 'success',
+        message: `Akun "${account.username}" telah disetujui dan masuk hitungan akun aktif.` + (cloudSynced ? '' : ' (Tersimpan lokal)')
+      });
+    } catch (err: any) {
+      setToast({ type: 'error', message: err?.message || 'Gagal menyetujui akun.' });
+    } finally {
+      setIsSavingAccount(false);
+    }
   };
 
   const confirmDeleteAccountCredential = async () => {
@@ -535,7 +597,12 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  const gurus = Object.keys(globalData);
+  const gurus = Object.keys(globalData).filter(guruName => {
+    const uid = normalizeUsernameId(guruName);
+    const acc = guruAccounts[uid];
+    if (acc?.approved === true && acc?.registeredByAdmin === true) return true;
+    return hasMeaningfulGuruData(globalData[guruName]);
+  });
   const currentMonthStr = new Date().toISOString().substring(0, 7);
 
   return (
@@ -623,7 +690,12 @@ export const AdminDashboard: React.FC = () => {
           )}
         >
           <KeyRound size={16} />
-          <span>Pengelola Guru · Username & Password ({unifiedGuruRows.length})</span>
+          <span>Pengelola Guru · Akun Aktif ({activeGuruRows.length})</span>
+          {pendingGuruRows.length > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">
+              {pendingGuruRows.length} Belum Disetujui
+            </span>
+          )}
         </button>
       </div>
 
@@ -638,7 +710,7 @@ export const AdminDashboard: React.FC = () => {
                   Pengelola Akun Guru (Username & Password)
                 </h2>
                 <p className="text-xs sm:text-sm text-stone-500 mt-1">
-                  Lihat username dan password guru, pulihkan akun saat lupa password, atau ubah password tanpa menghapus data terakhir guru.
+                  Hanya akun yang terdaftar & disetujui Admin yang dihitung sebagai Akun Aktif. Akun tanpa data atau belum disetujui dipisahkan agar tidak membingungkan.
                 </p>
               </div>
               <button
@@ -651,6 +723,36 @@ export const AdminDashboard: React.FC = () => {
               >
                 <UserPlus size={17} />
                 <span>Tambah Akun Guru</span>
+              </button>
+            </div>
+
+            {/* Active vs Pending Sub-Tabs */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-stone-100 pb-3">
+              <button
+                type="button"
+                onClick={() => setAccountFilterTab('active')}
+                className={cn(
+                  'px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2',
+                  accountFilterTab === 'active'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                )}
+              >
+                <CheckCircle size={14} />
+                <span>Akun Aktif Terdaftar ({activeGuruRows.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccountFilterTab('pending')}
+                className={cn(
+                  'px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-2',
+                  accountFilterTab === 'pending'
+                    ? 'bg-amber-600 text-white shadow-sm'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                )}
+              >
+                <AlertTriangle size={14} />
+                <span>Belum Disetujui / Tanpa Data ({pendingGuruRows.length})</span>
               </button>
             </div>
 
@@ -669,8 +771,16 @@ export const AdminDashboard: React.FC = () => {
               <div className="py-10 text-center text-stone-400 font-medium">Memuat daftar akun guru...</div>
             ) : filteredAccountRows.length === 0 ? (
               <div className="py-10 text-center text-stone-400 bg-stone-50 rounded-2xl border border-dashed border-stone-200">
-                <p className="font-semibold text-stone-600">Belum ada akun guru terdaftar</p>
-                <p className="text-xs mt-1">Klik "Tambah Akun Guru" atau tunggu guru login pertama kali.</p>
+                <p className="font-semibold text-stone-600">
+                  {accountFilterTab === 'active'
+                    ? 'Belum ada akun guru aktif yang disetujui Admin'
+                    : 'Tidak ada akun yang menunggu persetujuan'}
+                </p>
+                <p className="text-xs mt-1">
+                  {accountFilterTab === 'active'
+                    ? 'Klik "Tambah Akun Guru" atau setujui akun lama dari tab "Belum Disetujui".'
+                    : 'Semua akun tanpa persetujuan Admin atau tanpa data akan muncul di sini.'}
+                </p>
               </div>
             ) : (
               <div className="space-y-3">
@@ -682,6 +792,7 @@ export const AdminDashboard: React.FC = () => {
                   const halaqohCount = activeData?.halaqoh?.length || 0;
                   const depositCount = activeData?.daily_deposits?.length || 0;
                   const examCount = (activeData?.exams_hafalan?.length || 0) + (activeData?.exams_ummi?.length || 0);
+                  const isPending = !(row.account?.approved === true && row.account?.registeredByAdmin === true);
 
                   return (
                     <div
@@ -704,6 +815,15 @@ export const AdminDashboard: React.FC = () => {
                               >
                                 {copiedKey === `user_${row.usernameId}` ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
                               </button>
+                              {isPending && (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold uppercase tracking-wide">
+                                  {!row.account?.registeredByAdmin
+                                    ? 'Belum Disetujui Admin'
+                                    : !activeData
+                                    ? 'Belum Ada Data'
+                                    : 'Menunggu Persetujuan'}
+                                </span>
+                              )}
                             </div>
                             {row.account?.note && (
                               <p className="text-xs text-stone-500">{row.account.note}</p>
@@ -790,6 +910,18 @@ export const AdminDashboard: React.FC = () => {
 
                       {/* Action Buttons */}
                       <div className="flex flex-wrap items-center gap-2 pl-11 lg:pl-0 shrink-0">
+                        {isPending && (
+                          <button
+                            type="button"
+                            onClick={() => handleApproveAccount(row)}
+                            disabled={isSavingAccount}
+                            className="min-h-[40px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
+                          >
+                            <UserCheck size={14} />
+                            <span>Setujui Akun</span>
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           onClick={() => openEditPasswordModal(row)}
@@ -820,7 +952,7 @@ export const AdminDashboard: React.FC = () => {
                           </button>
                         )}
 
-                        {row.account && (
+                        {row.account ? (
                           <button
                             type="button"
                             onClick={() => setDeleteCredentialTarget(row)}
@@ -829,7 +961,16 @@ export const AdminDashboard: React.FC = () => {
                           >
                             <Trash2 size={14} />
                           </button>
-                        )}
+                        ) : row.cloudData ? (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteSyncTarget(row.displayName)}
+                            className="min-h-[40px] px-3 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                            title="Hapus data sinkronisasi server"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        ) : null}
                       </div>
                     </div>
                   );
@@ -850,7 +991,19 @@ export const AdminDashboard: React.FC = () => {
               </div>
               <div>
                 <p className="text-sm font-bold text-stone-500 uppercase tracking-widest">Total Akun</p>
-                <p className="text-3xl font-black text-stone-900 tabular-nums">{unifiedGuruRows.length}</p>
+                <p className="text-3xl font-black text-stone-900 tabular-nums">{activeGuruRows.length}</p>
+                {pendingGuruRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveSection('accounts');
+                      setAccountFilterTab('pending');
+                    }}
+                    className="text-[11px] font-bold text-amber-700 hover:underline mt-0.5 text-left"
+                  >
+                    +{pendingGuruRows.length} belum disetujui
+                  </button>
+                )}
               </div>
             </div>
 

@@ -6,6 +6,9 @@ export interface GuruAccount {
   username: string;
   password: string;
   note?: string;
+  registeredByAdmin?: boolean;
+  approved?: boolean;
+  approvedAt?: string;
   createdAt: string;
   updatedAt: string;
   lastLoginAt?: string;
@@ -160,6 +163,8 @@ export const upsertGuruAccount = async (params: {
   note?: string;
   isRecovery?: boolean;
   isLogin?: boolean;
+  byAdmin?: boolean;
+  approved?: boolean;
 }): Promise<{ account: GuruAccount; cloudSynced: boolean }> => {
   const cleanUsername = params.username.trim();
   const usernameId = normalizeUsernameId(cleanUsername);
@@ -167,14 +172,32 @@ export const upsertGuruAccount = async (params: {
   const existing = current[usernameId];
   const now = new Date().toISOString();
 
+  const resolvedRegisteredByAdmin =
+    params.byAdmin === true
+      ? true
+      : existing?.registeredByAdmin ?? false;
+
+  const resolvedApproved =
+    params.approved !== undefined
+      ? params.approved
+      : params.byAdmin === true
+      ? true
+      : existing?.approved ?? false;
+
   const updatedAccount: GuruAccount = {
     usernameId,
     username: existing?.username || cleanUsername,
     password: params.password.trim(),
     note: params.note !== undefined ? params.note.trim() : existing?.note || '',
+    registeredByAdmin: resolvedRegisteredByAdmin,
+    approved: resolvedApproved,
     createdAt: existing?.createdAt || now,
     updatedAt: now
   };
+
+  if (resolvedApproved) {
+    updatedAccount.approvedAt = existing?.approvedAt || now;
+  }
 
   const resolvedLastLoginAt = params.isLogin ? now : existing?.lastLoginAt;
   if (resolvedLastLoginAt) {
@@ -206,7 +229,30 @@ export const updateGuruPassword = async (
   return upsertGuruAccount({
     username,
     password: newPassword,
-    isRecovery
+    isRecovery,
+    byAdmin: true,
+    approved: true
+  });
+};
+
+/**
+ * Explicitly approve an existing or legacy teacher account from Admin without altering their data.
+ */
+export const approveGuruAccount = async (
+  username: string,
+  passwordIfMissing?: string
+): Promise<{ account: GuruAccount; cloudSynced: boolean }> => {
+  const cleanUsername = username.trim();
+  const usernameId = normalizeUsernameId(cleanUsername);
+  const current = await fetchAllGuruAccounts();
+  const existing = current[usernameId];
+  const resolvedPassword = existing?.password || (passwordIfMissing ? passwordIfMissing.trim() : '');
+  return upsertGuruAccount({
+    username: existing?.username || cleanUsername,
+    password: resolvedPassword,
+    note: existing?.note,
+    byAdmin: true,
+    approved: true
   });
 };
 
@@ -240,7 +286,8 @@ export const removeGuruAccountCredential = async (
 
 /**
  * Verify teacher login credentials against registry, preserving existing canonical username & data.
- * If account exists in legacy syncs or local storage without a password yet, registers the password cleanly.
+ * If account exists in legacy syncs or local storage without a password yet, registers the password cleanly
+ * (marked unapproved until Admin registers/approves them).
  */
 export const verifyOrRegisterGuruLogin = async (
   typedUsername: string,
@@ -311,7 +358,9 @@ export const verifyOrRegisterGuruLogin = async (
   await upsertGuruAccount({
     username: canonicalUsername,
     password: cleanPassword,
-    isLogin: true
+    isLogin: true,
+    byAdmin: false,
+    approved: false
   });
 
   return {

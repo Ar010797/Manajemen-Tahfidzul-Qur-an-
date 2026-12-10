@@ -8,6 +8,7 @@ import autoTable from 'jspdf-autotable';
 import * as htmlToImage from 'html-to-image';
 import { cn, isMtsHalaqoh } from '../lib/utils';
 import { storage } from '../services/storage';
+import { exportHalaqohReportPDF } from '../utils/halaqohPdfExport';
 import ConfirmModal from './ConfirmModal';
 
 export default function ReportCard() {
@@ -168,10 +169,10 @@ export default function ReportCard() {
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [tempNote, setTempNote] = useState('');
 
-  const generateAutoNote = () => {
-    if (!examData) return '';
-    const hafalanExams = examData.hafalan.filter((e: any) => e.semester === semester);
-    const ummiExams = examData.ummi.filter((e: any) => e.semester === semester);
+  const buildAutoReportNote = (targetExamData: any, targetSemester: 'Ganjil' | 'Genap'): string => {
+    if (!targetExamData) return '';
+    const hafalanExams = (targetExamData.hafalan || []).filter((e: any) => e.semester === targetSemester);
+    const ummiExams = (targetExamData.ummi || []).filter((e: any) => e.semester === targetSemester);
     
     let notes = [];
     let adviceList = [];
@@ -330,6 +331,8 @@ export default function ReportCard() {
     
     return finalNote;
   };
+
+  const generateAutoNote = () => buildAutoReportNote(examData, semester);
 
   useEffect(() => {
     if (selectedStudent && examData) {
@@ -561,7 +564,9 @@ export default function ReportCard() {
       // Median/GoNative bridge support
       const median = (window as any).median || (window as any).gonative;
       if (median) {
-        const base64PDF = pdf.output('datauristring');
+        const rawPDF = pdf.output('datauristring');
+        const commaIdx = rawPDF.indexOf(',');
+        const base64PDF = commaIdx !== -1 ? `data:application/pdf;base64,${rawPDF.slice(commaIdx + 1)}` : rawPDF;
         
         // Try share.download first as requested by user
         if (median.share && typeof median.share.download === 'function') {
@@ -590,123 +595,30 @@ export default function ReportCard() {
   const generateHalaqohPDF = async () => {
     if (!currentHalaqohStudents || currentHalaqohStudents.length === 0 || isGeneratingHalaqoh) return;
 
-    const initialStudent = selectedStudent;
     setIsGeneratingHalaqoh(true);
+    setGeneratingHalaqohProgress(`Menyiapkan 1 dari ${currentHalaqohStudents.length}...`);
 
     try {
-      const pdf = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4',
-        compress: true
+      await exportHalaqohReportPDF({
+        students: currentHalaqohStudents,
+        halaqohName: selectedStudent?.halaqoh_name || 'Semua',
+        semester,
+        institution: storage.getInstitution(),
+        getStudentExams: (studentId) => storage.getStudentExams(studentId),
+        getReportNote: (studentId, sem) => storage.getReportNote(studentId, sem),
+        buildAutoNote: buildAutoReportNote,
+        onProgress: (current, total) => {
+          setGeneratingHalaqohProgress(
+            current >= total ? 'Menyimpan PDF...' : `Memproses ${current} dari ${total}...`
+          );
+        }
       });
-      
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-      
-      let isFirstPage = true;
-
-      for (let i = 0; i < currentHalaqohStudents.length; i++) {
-        const student = currentHalaqohStudents[i];
-        setGeneratingHalaqohProgress(`Memproses ${i + 1} dari ${currentHalaqohStudents.length}...`);
-        
-        fetchExamData(student);
-        await new Promise(resolve => setTimeout(resolve, 800));
-
-        const element = document.getElementById('report-card-preview');
-        if (!element) continue;
-
-        const images = element.getElementsByTagName('img');
-        const fontPromise = (document as any).fonts ? (document as any).fonts.ready : Promise.resolve();
-
-        await Promise.all([
-          fontPromise,
-          ...Array.from(images).map(img => {
-            if (img.complete) return Promise.resolve();
-            return new Promise(resolve => {
-              img.onload = resolve;
-              img.onerror = resolve;
-            });
-          })
-        ]);
-
-        await new Promise(resolve => setTimeout(resolve, 500));
-        
-        const pixelRatio = 2; // optimized for mass download memory efficiency
-        const dataUrl = await htmlToImage.toJpeg(element, {
-          quality: 0.9,
-          width: element.offsetWidth,
-          height: Math.max(element.offsetHeight, element.scrollHeight),
-          pixelRatio: pixelRatio,
-          backgroundColor: '#ffffff',
-          style: {
-            transform: 'none',
-            boxShadow: 'none',
-            margin: '0',
-            width: `${element.offsetWidth}px`,
-            height: `${Math.max(element.offsetHeight, element.scrollHeight)}px`
-          }
-        });
-        
-        const imgProps = pdf.getImageProperties(dataUrl);
-        const imgRatio = imgProps.width / imgProps.height;
-        const pdfRatio = pdfWidth / pdfHeight;
-        
-        let finalWidth = pdfWidth;
-        let finalHeight = pdfHeight;
-        
-        if (imgRatio < pdfRatio) {
-          finalWidth = pdfHeight * imgRatio;
-          finalHeight = pdfHeight;
-        } else {
-          finalWidth = pdfWidth;
-          finalHeight = pdfWidth / imgRatio;
-        }
-        
-        const xOffset = (pdfWidth - finalWidth) / 2;
-        const yOffset = 0;
-        
-        if (!isFirstPage) {
-          pdf.addPage();
-        }
-        isFirstPage = false;
-        
-        pdf.addImage(dataUrl, 'JPEG', xOffset, yOffset, finalWidth, finalHeight, undefined, 'FAST');
-      }
-      
-      setGeneratingHalaqohProgress('Menyimpan PDF...');
-      await new Promise(resolve => setTimeout(resolve, 300));
-      
-      const halaqaName = selectedStudent?.halaqoh_name || 'Semua';
-      const safeName = halaqaName.replace(/[^a-z0-9]/gi, '_');
-      const fileName = `Rapor_Halaqoh_${safeName}_Semester_${semester}.pdf`;
-      
-      const median = (window as any).median || (window as any).gonative;
-      if (median) {
-        const base64PDF = pdf.output('datauristring');
-        
-        if (median.share && typeof median.share.download === 'function') {
-          median.share.download({ url: base64PDF, filename: fileName });
-        } else if (median.download && typeof median.download.downloadFile === 'function') {
-          median.download.downloadFile({ url: base64PDF, filename: fileName });
-        } else if (median.fileDownload && typeof median.fileDownload.download === 'function') {
-          median.fileDownload.download({ url: base64PDF, filename: fileName });
-        } else {
-          pdf.save(fileName);
-        }
-      } else {
-        pdf.save(fileName);
-      }
-      
     } catch (error: any) {
       console.error('PDF Halaqoh Generation Error:', error);
       alert('Gagal mengunduh rapor halaqoh: ' + (error.message || 'Terjadi kesalahan teknis'));
     } finally {
       setIsGeneratingHalaqoh(false);
       setGeneratingHalaqohProgress('');
-      if (initialStudent) {
-        fetchExamData(initialStudent);
-      }
     }
   };
 
