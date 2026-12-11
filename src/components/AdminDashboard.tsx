@@ -65,7 +65,11 @@ const generateEasyPassword = () => {
   return `tahfidz${num}`;
 };
 
-export const AdminDashboard: React.FC = () => {
+interface AdminDashboardProps {
+  onEnterGuruData?: (impersonatedUser: { id: string; username: string; role: string }) => void;
+}
+
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onEnterGuruData }) => {
   const [activeSection, setActiveSection] = useState<'overview' | 'accounts'>('overview');
   const [globalData, setGlobalData] = useState<Record<string, any>>({});
   const [syncMetadata, setSyncMetadata] = useState<Record<string, any>>({});
@@ -940,7 +944,7 @@ export const AdminDashboard: React.FC = () => {
                           <span>Pulihkan Akun</span>
                         </button>
 
-                        {row.cloudData && (
+                        {(row.cloudData || row.localData) && (
                           <button
                             type="button"
                             onClick={() => setImpersonateTarget(row.displayName)}
@@ -1462,35 +1466,139 @@ export const AdminDashboard: React.FC = () => {
         isOpen={!!impersonateTarget}
         onClose={() => setImpersonateTarget(null)}
         onConfirm={() => {
-          if (impersonateTarget) {
-            const guru = impersonateTarget;
-            const d = globalData[guru];
-            if (d) {
-              const adminUser = localStorage.getItem('current_username') || 'admin';
-              localStorage.setItem('admin_return_username', adminUser);
-              setCurrentUser(guru);
-              const success = storage.importData(JSON.stringify(d));
-              if (success) {
-                const uid = normalizeUsernameId(guru);
-                const serverTs = syncMetadata[guru]?.updatedAt || new Date().toISOString();
-                localStorage.setItem('localUpdatedAt', serverTs);
-                localStorage.setItem(`localUpdatedAt_${uid}`, serverTs);
-                localStorage.setItem(
-                  'user',
-                  JSON.stringify({
-                    id: 'admin_impersonate',
-                    username: guru,
-                    role: 'admin'
-                  })
-                );
-                window.location.reload();
-              } else {
-                setToast({
-                  type: 'error',
-                  message: `Gagal memuat data guru "${guru}". Memori penyimpanan perangkat penuh.`
-                });
+          if (!impersonateTarget) return;
+          const requestedName = impersonateTarget;
+          const targetUid = normalizeUsernameId(requestedName);
+
+          // Resolve dataset robustly across globalData (case-insensitive) and unifiedGuruRows
+          let canonicalGuru = requestedName;
+          let dataset = globalData[requestedName];
+          if (!dataset) {
+            const matchedEntry = Object.entries(globalData).find(
+              ([k]) => normalizeUsernameId(k) === targetUid
+            );
+            if (matchedEntry) {
+              canonicalGuru = matchedEntry[0];
+              dataset = matchedEntry[1];
+            }
+          }
+          if (!dataset) {
+            const rowFallback = unifiedGuruRows.find((r) => r.usernameId === targetUid);
+            if (rowFallback) {
+              canonicalGuru = rowFallback.displayName;
+              dataset = rowFallback.cloudData || rowFallback.localData;
+            }
+          }
+
+          if (!dataset || typeof dataset !== 'object') {
+            setToast({
+              type: 'error',
+              message: `Data guru "${requestedName}" belum tersedia atau gagal dibaca dari server.`
+            });
+            return;
+          }
+
+          const prevUsername = localStorage.getItem('current_username') || 'admin';
+          let currentUserObj: any = null;
+          try {
+            currentUserObj = JSON.parse(localStorage.getItem('user') || 'null');
+          } catch {
+            currentUserObj = null;
+          }
+
+          const alreadyImpersonating =
+            currentUserObj?.id === 'admin_impersonate' ||
+            Boolean(localStorage.getItem('admin_return_username'));
+          const returnAdminName = alreadyImpersonating
+            ? localStorage.getItem('admin_return_username') || 'admin'
+            : prevUsername;
+
+          localStorage.setItem('admin_return_username', returnAdminName);
+
+          const targetStorageKey = `tahfidz_data_${canonicalGuru}`;
+          const hadExistingLocalKey = localStorage.getItem(targetStorageKey) !== null;
+
+          // Track temporary impersonation cache keys so quota can be reclaimed safely if full
+          let tempKeys: string[] = [];
+          try {
+            tempKeys = JSON.parse(localStorage.getItem('admin_impersonated_temp_keys') || '[]');
+            if (!Array.isArray(tempKeys)) tempKeys = [];
+          } catch {
+            tempKeys = [];
+          }
+
+          if (!hadExistingLocalKey && !tempKeys.includes(targetStorageKey)) {
+            tempKeys.push(targetStorageKey);
+            try {
+              localStorage.setItem('admin_impersonated_temp_keys', JSON.stringify(tempKeys));
+            } catch {
+              // ignore tracking error
+            }
+          }
+
+          setCurrentUser(canonicalGuru);
+          const payloadJson = JSON.stringify(dataset);
+          let success = storage.importData(payloadJson);
+
+          // If browser localStorage quota is full from previous impersonations, prune temp caches & retry
+          if (!success && tempKeys.length > 0) {
+            const adminKey = `tahfidz_data_${returnAdminName}`;
+            for (const oldKey of tempKeys) {
+              if (oldKey !== targetStorageKey && oldKey !== adminKey && oldKey !== 'tahfidz_data_admin') {
+                localStorage.removeItem(oldKey);
               }
             }
+            localStorage.setItem(
+              'admin_impersonated_temp_keys',
+              JSON.stringify(hadExistingLocalKey ? [] : [targetStorageKey])
+            );
+            success = storage.importData(payloadJson);
+          }
+
+          // Last-resort cleanup for legacy pre-fix cached copies already synced in globalData
+          if (!success) {
+            const adminKey = `tahfidz_data_${returnAdminName}`;
+            const syncedKeys = Object.keys(globalData).map((k) => `tahfidz_data_${k}`);
+            for (const k of syncedKeys) {
+              if (k !== targetStorageKey && k !== adminKey && k !== 'tahfidz_data_admin' && k !== 'tahfidz_data_default') {
+                localStorage.removeItem(k);
+              }
+            }
+            success = storage.importData(payloadJson);
+          }
+
+          if (!success) {
+            // Roll back current_username if import failed so Admin session stays intact
+            setCurrentUser(prevUsername);
+            setToast({
+              type: 'error',
+              message: `Gagal memuat data guru "${canonicalGuru}". Memori penyimpanan perangkat penuh.`
+            });
+            return;
+          }
+
+          const uid = normalizeUsernameId(canonicalGuru);
+          const serverTs =
+            syncMetadata[canonicalGuru]?.updatedAt ||
+            syncMetadata[requestedName]?.updatedAt ||
+            new Date().toISOString();
+          localStorage.setItem('localUpdatedAt', serverTs);
+          localStorage.setItem(`localUpdatedAt_${uid}`, serverTs);
+          if (!localStorage.getItem('token')) {
+            localStorage.setItem('token', 'local-session-admin-' + Date.now());
+          }
+
+          const impersonatedUser = {
+            id: 'admin_impersonate',
+            username: canonicalGuru,
+            role: 'admin'
+          };
+          localStorage.setItem('user', JSON.stringify(impersonatedUser));
+
+          if (onEnterGuruData) {
+            onEnterGuruData(impersonatedUser);
+          } else {
+            window.location.reload();
           }
         }}
         title="Buka Data Guru"

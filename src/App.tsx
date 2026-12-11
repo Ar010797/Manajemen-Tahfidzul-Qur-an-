@@ -15,7 +15,7 @@ import {
   Settings
 } from 'lucide-react';
 import { cn } from './lib/utils';
-import { storage } from './services/storage';
+import { storage, setCurrentUser } from './services/storage';
 
 // Components
 import Login from './components/Login';
@@ -407,17 +407,17 @@ export default function App() {
                   {user?.id === 'admin_impersonate' && (
                     <button 
                       onClick={async () => {
+                        const username = localStorage.getItem('current_username') || 'guru';
                         try {
                            const btn = document.getElementById('btn-kembali-admin');
                            if (btn) btn.innerText = 'Menyimpan...';
 
-                           const username = localStorage.getItem('current_username') || 'guru';
                            const myData = storage.exportData();
                            
                            const compressedData = LZString.compressToBase64(myData);
                            const CHUNK_SIZE = 800000;
                            const numChunks = Math.ceil(compressedData.length / CHUNK_SIZE);
-                           const usernameId = username.replace(/\s+/g, '_').toLowerCase();
+                           const usernameId = username.trim().replace(/\s+/g, '_').toLowerCase();
 
                            // Save chunks safely with batch
                            const batch = writeBatch(db);
@@ -449,13 +449,35 @@ export default function App() {
                         
                         const returnAdminName = localStorage.getItem('admin_return_username') || 'admin';
                         localStorage.removeItem('admin_return_username');
-                        localStorage.setItem('current_username', returnAdminName);
-                        localStorage.setItem('user', JSON.stringify({
+
+                        // Clean up temporary impersonated cache key so Admin localStorage never hits 5MB quota
+                        const impersonatedKey = `tahfidz_data_${username}`;
+                        try {
+                          const tempKeys: string[] = JSON.parse(localStorage.getItem('admin_impersonated_temp_keys') || '[]');
+                          if (Array.isArray(tempKeys) && tempKeys.includes(impersonatedKey) && impersonatedKey !== `tahfidz_data_${returnAdminName}`) {
+                            localStorage.removeItem(impersonatedKey);
+                            localStorage.setItem(
+                              'admin_impersonated_temp_keys',
+                              JSON.stringify(tempKeys.filter((k) => k !== impersonatedKey))
+                            );
+                          }
+                        } catch {
+                          // ignore cleanup error
+                        }
+
+                        setCurrentUser(returnAdminName);
+                        const restoredAdmin = {
                           id: Date.now().toString(),
                           username: returnAdminName,
                           role: 'admin'
-                        }));
-                        window.location.reload();
+                        };
+                        localStorage.setItem('user', JSON.stringify(restoredAdmin));
+                        const inst = storage.getInstitution();
+                        if (inst?.theme_color) {
+                          setThemeColor(inst.theme_color);
+                        }
+                        setUser(restoredAdmin);
+                        setActiveTab('admin');
                       }}
                       id="btn-kembali-admin"
                       className="px-3 py-1 bg-red-100 text-red-700 hover:bg-red-200 rounded-full text-[10px] font-black uppercase tracking-widest border border-red-200 shadow-sm transition-colors cursor-pointer"
@@ -486,7 +508,18 @@ export default function App() {
                     {activeTab === 'recap' && <MonthlyRecap />}
                     {activeTab === 'report' && <ReportCard />}
                     {activeTab === 'settings' && <SettingsHub />}
-                    {activeTab === 'admin' && <AdminDashboard />}
+                    {activeTab === 'admin' && (
+                      <AdminDashboard
+                        onEnterGuruData={(impersonatedUser) => {
+                          setUser(impersonatedUser);
+                          const inst = storage.getInstitution();
+                          if (inst?.theme_color) {
+                            setThemeColor(inst.theme_color);
+                          }
+                          setActiveTab('dashboard');
+                        }}
+                      />
+                    )}
                   </motion.div>
                 </AnimatePresence>
               </div>
