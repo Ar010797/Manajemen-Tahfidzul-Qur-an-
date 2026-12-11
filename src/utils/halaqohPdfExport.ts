@@ -194,6 +194,40 @@ const drawFittedImage = (
   pdf.addImage(asset.dataUrl, asset.format, x, y, drawW, drawH, asset.alias, 'FAST');
 };
 
+const PX_TO_MM = 25.4 / 96; // Exact 96 DPI CSS px -> mm matching #report-card-preview (210mm)
+
+const drawSignatureAtPreviewSize = (
+  pdf: jsPDF,
+  asset: CachedImageAsset,
+  centerX: number,
+  slotCenterY: number,
+  sizePx: number,
+  maxColWidthMm = 60,
+  pageHeightMm = 297
+) => {
+  const desiredHeightMm = Math.max(4, sizePx * PX_TO_MM);
+  const ratio = asset.widthPx / asset.heightPx;
+  let drawH = desiredHeightMm;
+  let drawW = drawH * ratio;
+
+  // Match Tailwind `max-width: 100%; object-contain` inside the 60mm signature column
+  if (drawW > maxColWidthMm) {
+    drawW = maxColWidthMm;
+    drawH = drawW / ratio;
+  }
+
+  const x = centerX - drawW / 2;
+  let y = slotCenterY - drawH / 2;
+  if (y + drawH > pageHeightMm - 3) {
+    y = pageHeightMm - 3 - drawH;
+  }
+  if (y < 4) {
+    y = 4;
+  }
+
+  pdf.addImage(asset.dataUrl, asset.format, x, y, drawW, drawH, asset.alias, 'FAST');
+};
+
 const triggerPdfDownload = (pdf: jsPDF, fileName: string) => {
   const median = (window as any).median || (window as any).gonative;
 
@@ -336,8 +370,8 @@ export async function exportHalaqohReportPDF(params: HalaqohPdfExportParams): Pr
 
     const [logoAsset, principalSigAsset, coordinatorSigAsset] = await Promise.all([
       getCachedAsset(logoSrc, 260, 1),
-      getCachedAsset(principalSigSrc, 320, 1),
-      getCachedAsset(coordinatorSigSrc, 320, 1)
+      getCachedAsset(principalSigSrc, 600, 1),
+      getCachedAsset(coordinatorSigSrc, 600, 1)
     ]);
 
     drawWatermark();
@@ -658,6 +692,15 @@ export async function exportHalaqohReportPDF(params: HalaqohPdfExportParams): Pr
     const col1X = marginX + 30;
     const col2X = pageW / 2;
     const col3X = pageW - marginX - 30;
+    const sigSlotCenterY = sigTopY + 15.5;
+
+    // Draw signature images first at exact preview scale so labels & names remain crisp on top
+    if (principalSigAsset) {
+      drawSignatureAtPreviewSize(pdf, principalSigAsset, col2X, sigSlotCenterY, pSigSizePx, 60, pageH);
+    }
+    if (coordinatorSigAsset) {
+      drawSignatureAtPreviewSize(pdf, coordinatorSigAsset, col3X, sigSlotCenterY, cSigSizePx, 60, pageH);
+    }
 
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(8.8);
@@ -670,22 +713,12 @@ export async function exportHalaqohReportPDF(params: HalaqohPdfExportParams): Pr
     pdf.text('Mengetahui,', col2X, sigTopY, { align: 'center' });
     pdf.text('Kepala Sekolah', col2X, sigTopY + 4.5, { align: 'center' });
 
-    if (principalSigAsset) {
-      const pHeightMm = Math.min(28, Math.max(10, pSigSizePx * 0.22));
-      drawFittedImage(pdf, principalSigAsset, col2X - 24, sigTopY + 6.5, 48, pHeightMm, true);
-    }
-
     // Col 3: Koordinator Tahfidz
     const reportDateText = sanitizePdfText(
       institution?.report_date || `Cikunir, ${format(new Date(), 'dd MMMM yyyy', { locale: idLocale })}`
     );
     pdf.text(reportDateText, col3X, sigTopY, { align: 'center' });
     pdf.text('Koordinator Tahfidz,', col3X, sigTopY + 4.5, { align: 'center' });
-
-    if (coordinatorSigAsset) {
-      const cHeightMm = Math.min(28, Math.max(10, cSigSizePx * 0.22));
-      drawFittedImage(pdf, coordinatorSigAsset, col3X - 24, sigTopY + 6.5, 48, cHeightMm, true);
-    }
 
     const sigNameY = sigTopY + 29;
     pdf.setFont('helvetica', 'bold');
