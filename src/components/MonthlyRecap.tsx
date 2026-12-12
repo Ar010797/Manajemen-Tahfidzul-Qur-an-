@@ -760,6 +760,7 @@ export default function MonthlyRecap() {
   const instCoordinatorSig = isMts
     ? (institution?.coordinator_signature_mts || institution?.coordinator_signature || '')
     : (institution?.coordinator_signature || '');
+  const instWatermark = isMts && institution?.watermark_mts ? institution.watermark_mts : institution?.watermark;
 
   const theme = {
     text: themeColor === 'emerald' ? 'text-emerald-600' :
@@ -1293,10 +1294,10 @@ export default function MonthlyRecap() {
                 <div className="flex justify-center w-full min-w-max">
                   <div id="recap-preview-container" className="p-[15mm] pt-[15mm] pb-[15mm] relative bg-white flex flex-col items-center justify-start text-stone-950" style={{ width: '330mm', fontFamily: "'Outfit', 'Inter', sans-serif", color: '#000000', boxSizing: 'border-box' }}>
                   {/* Watermark Logo */}
-                  {institution?.watermark && (
+                  {instWatermark && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none" style={{ opacity: 0.1, zIndex: 0 }}>
                       <img 
-                        src={institution.watermark} 
+                        src={instWatermark} 
                         alt="" 
                         crossOrigin="anonymous"
                         className="w-[140mm] h-[140mm] object-contain" 

@@ -9,7 +9,7 @@ export function isMtsHalaqoh(halaqohName?: string | null): boolean {
   if (!halaqohName) return false;
   const name = halaqohName.trim();
   if (!name) return false;
-  if (/mts|tsanawiyah|\bsmp\b/i.test(name)) return true;
+  if (/m\.?ts|tsanawiyah|\bsmp\b/i.test(name)) return true;
   if (/\b(?:sd|sdit|mi)\b/i.test(name)) return false;
   return (
     /\b(?:vii|viii|ix)(?:\b|[-\s]?[a-f]\b)/i.test(name) ||

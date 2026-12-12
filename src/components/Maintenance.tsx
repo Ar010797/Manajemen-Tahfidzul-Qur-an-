@@ -120,14 +120,54 @@ export default function Maintenance() {
     setIsImportModalOpen(true);
   };
 
-  const confirmImport = () => {
+  const confirmImport = async () => {
     if (importContent) {
       const success = storage.importData(importContent);
       if (success) {
-        alert('Database berhasil diimpor. Aplikasi akan memuat ulang.');
+        let syncedToCloud = false;
+        try {
+          const username = localStorage.getItem('current_username') || 'guru';
+          const myData = storage.exportData();
+          const compressedData = LZString.compressToBase64(myData);
+          const CHUNK_SIZE = 800000;
+          const numChunks = Math.ceil(compressedData.length / CHUNK_SIZE);
+          const usernameId = username.trim().replace(/\s+/g, '_').toLowerCase();
+
+          const batch = writeBatch(db);
+          for (let i = 0; i < numChunks; i++) {
+            const chunkDoc = doc(db, `syncs/${usernameId}/chunks`, `chunk_${i}`);
+            batch.set(chunkDoc, {
+              chunkData: compressedData.substring(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE),
+              chunkIndex: i
+            });
+          }
+
+          const updatedAtStr = new Date().toISOString();
+          localStorage.setItem('localUpdatedAt', updatedAtStr);
+          localStorage.setItem(`localUpdatedAt_${usernameId}`, updatedAtStr);
+
+          batch.set(doc(db, 'syncs', usernameId), {
+            username,
+            isCompressed: true,
+            isChunked: true,
+            numChunks,
+            updatedAt: updatedAtStr
+          }, { merge: true });
+
+          await batch.commit();
+          syncedToCloud = true;
+        } catch (err) {
+          console.error('Failed to auto-sync imported data:', err);
+        }
+
+        alert(
+          syncedToCloud
+            ? 'Database berhasil diimpor dan disinkronkan. Aplikasi akan memuat ulang.'
+            : 'Database berhasil diimpor secara lokal. Aplikasi akan memuat ulang.'
+        );
         window.location.reload();
       } else {
-        alert('Gagal mengimpor database. Teks yang Anda tempel mungkin tidak lengkap, salah format, atau memori perangkat penuh.');
+        alert('Gagal mengimpor database. Format file tidak cocok, teks tidak lengkap, atau memori perangkat penuh.');
       }
     }
   };
@@ -148,7 +188,7 @@ export default function Maintenance() {
     setSyncStatus('syncing');
     try {
       const username = localStorage.getItem('current_username') || 'guru';
-      const usernameId = username.replace(/\s+/g, '_').toLowerCase();
+      const usernameId = username.trim().replace(/\s+/g, '_').toLowerCase();
       
       const docRef = doc(db, 'syncs', usernameId);
       const docSnap = await getDoc(docRef);
@@ -234,7 +274,7 @@ export default function Maintenance() {
       const compressedData = LZString.compressToBase64(myData);
       const CHUNK_SIZE = 800000;
       const numChunks = Math.ceil(compressedData.length / CHUNK_SIZE);
-      const usernameId = username.replace(/\s+/g, '_').toLowerCase();
+      const usernameId = username.trim().replace(/\s+/g, '_').toLowerCase();
 
       const batch = writeBatch(db);
       for (let i = 0; i < numChunks; i++) {

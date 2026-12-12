@@ -558,15 +558,60 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onEnterGuruData 
     setIsBroadcasting(true);
     try {
       const myInstitution = storage.getInstitution();
-      const gurusList = Object.keys(globalData);
+      const targetMap: Record<string, { data: any; docId: string; displayName: string }> = {};
 
-      for (const guru of gurusList) {
-        const d = globalData[guru];
-        d.institution = { ...myInstitution };
-        const compressedData = LZString.compressToBase64(JSON.stringify(d));
+      Object.keys(globalData).forEach((guru) => {
+        const uid = normalizeUsernameId(guru);
+        if (uid === 'admin') return;
+        targetMap[uid] = {
+          data: JSON.parse(JSON.stringify(globalData[guru] || {})),
+          docId: docIds[guru] || uid,
+          displayName: guru
+        };
+      });
+
+      unifiedGuruRows.forEach((row) => {
+        if (row.usernameId === 'admin') return;
+        if (!targetMap[row.usernameId]) {
+          const base = row.cloudData || row.localData;
+          if (base || row.account?.approved) {
+            targetMap[row.usernameId] = {
+              data: base
+                ? JSON.parse(JSON.stringify(base))
+                : {
+                    institution: {},
+                    halaqoh: [],
+                    students: [],
+                    daily_deposits: [],
+                    exams_ummi: [],
+                    exams_hafalan: [],
+                    monthly_recaps: [],
+                    report_notes: [],
+                    active_days: {}
+                  },
+              docId: docIds[row.displayName] || row.usernameId,
+              displayName: row.displayName
+            };
+          }
+        }
+      });
+
+      const entries = Object.entries(targetMap);
+      const nowIso = new Date().toISOString();
+
+      for (const [uid, entry] of entries) {
+        const d = entry.data;
+        const existingTeacherName = d.institution?.halaqoh_teacher_name;
+        d.institution = {
+          ...myInstitution,
+          halaqoh_teacher_name: existingTeacherName || myInstitution.halaqoh_teacher_name || entry.displayName
+        };
+
+        const serialized = JSON.stringify(d);
+        const compressedData = LZString.compressToBase64(serialized);
         const CHUNK_SIZE = 800000;
         const numChunks = Math.ceil(compressedData.length / CHUNK_SIZE);
-        const usernameId = docIds[guru] || normalizeUsernameId(guru);
+        const usernameId = entry.docId || uid;
 
         const batch = writeBatch(db);
         for (let i = 0; i < numChunks; i++) {
@@ -580,18 +625,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onEnterGuruData 
         batch.set(
           doc(db, 'syncs', usernameId),
           {
-            username: guru,
+            username: entry.displayName,
             isCompressed: true,
             isChunked: true,
             numChunks,
-            updatedAt: new Date().toISOString()
+            updatedAt: nowIso
           },
           { merge: true }
         );
 
         await batch.commit();
+
+        // Keep any existing local partition for this teacher on the same browser in sync
+        try {
+          const localKey = `tahfidz_data_${entry.displayName}`;
+          if (typeof localStorage !== 'undefined' && localStorage.getItem(localKey) !== null) {
+            localStorage.setItem(localKey, serialized);
+            localStorage.setItem(`localUpdatedAt_${uid}`, nowIso);
+          }
+        } catch {
+          // ignore local quota error for inactive teacher cache
+        }
       }
-      setToast({ type: 'success', message: `Berhasil mengirim Profil Lembaga ke ${gurusList.length} akun guru!` });
+      setToast({ type: 'success', message: `Berhasil mengirim Profil Lembaga ke ${entries.length} akun guru!` });
       await fetchGlobalData();
     } catch (e: any) {
       console.error(e);

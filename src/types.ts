@@ -16,6 +16,7 @@ export interface Institution {
   coordinator_name: string;
   logo: string;
   watermark: string;
+  watermark_mts?: string;
   principal_signature?: string;
   coordinator_signature?: string;
   principal_signature_mts?: string;

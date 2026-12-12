@@ -305,7 +305,7 @@ export async function exportHalaqohReportPDF(params: HalaqohPdfExportParams): Pr
     opacity = 1
   ): Promise<CachedImageAsset | null> => {
     if (!src) return null;
-    const key = `${maxPx}|${opacity}|${src.slice(0, 64)}|${src.length}`;
+    const key = `${maxPx}|${opacity}|${src.length}|${src.slice(0, 48)}|${src.slice(-48)}`;
     if (!assetCache.has(key)) {
       assetCache.set(key, await prepareImageAsset(src, maxPx, opacity));
     }
@@ -313,7 +313,12 @@ export async function exportHalaqohReportPDF(params: HalaqohPdfExportParams): Pr
   };
 
   const arabicHeaderAsset = renderArabicBannerAsset('شهادة حفظ القرآن الكريم', 44);
-  const watermarkAsset = await getCachedAsset(institution?.watermark, 360, 0.1);
+  const watermarkSdAsset = await getCachedAsset(institution?.watermark, 360, 0.1);
+  const watermarkMtsAsset = await getCachedAsset(
+    institution?.watermark_mts || institution?.watermark,
+    360,
+    0.1
+  );
   const arabicCellCache = new Map<string, CachedImageAsset | null>();
 
   const pdf = new jsPDF({
@@ -328,9 +333,10 @@ export async function exportHalaqohReportPDF(params: HalaqohPdfExportParams): Pr
   const marginX = 14;
   const contentW = pageW - marginX * 2; // 182
 
-  const drawWatermark = () => {
-    if (!watermarkAsset) return;
-    drawFittedImage(pdf, watermarkAsset, (pageW - 115) / 2, (pageH - 115) / 2, 115, 115, true);
+  const drawWatermark = (useMtsWatermark: boolean) => {
+    const asset = useMtsWatermark ? watermarkMtsAsset : watermarkSdAsset;
+    if (!asset) return;
+    drawFittedImage(pdf, asset, (pageW - 115) / 2, (pageH - 115) / 2, 115, 115, true);
   };
 
   for (let i = 0; i < students.length; i++) {
@@ -374,7 +380,7 @@ export async function exportHalaqohReportPDF(params: HalaqohPdfExportParams): Pr
       getCachedAsset(coordinatorSigSrc, 600, 1)
     ]);
 
-    drawWatermark();
+    drawWatermark(studentIsMts);
 
     // 1. HEADER
     if (logoAsset) {
@@ -667,7 +673,7 @@ export async function exportHalaqohReportPDF(params: HalaqohPdfExportParams): Pr
 
     if (noteY + noteBoxH + sigSectionH > pageH - 12) {
       pdf.addPage();
-      drawWatermark();
+      drawWatermark(studentIsMts);
       noteY = 18;
     }
 

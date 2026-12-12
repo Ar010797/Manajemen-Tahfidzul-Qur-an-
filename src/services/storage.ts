@@ -32,6 +32,7 @@ export interface DataSchema {
     name_mts?: string;
     address_mts?: string;
     logo_mts?: string;
+    watermark_mts?: string;
     principal_name_mts?: string;
     principal_signature_mts?: string;
     coordinator_signature_mts?: string;
@@ -108,14 +109,42 @@ const getRawData = (): DataSchema => {
   }
 };
 
-const saveRawData = (data: DataSchema) => {
+const saveRawData = (data: DataSchema): boolean => {
   if (typeof localStorage === 'undefined') return true;
-  try {
-    localStorage.setItem(getStorageKey(), JSON.stringify(data));
-    const uid = CURRENT_USER.trim().replace(/\s+/g, '_').toLowerCase();
+  const serialized = JSON.stringify(data);
+  const uid = CURRENT_USER.trim().replace(/\s+/g, '_').toLowerCase();
+  const activeKey = getStorageKey();
+
+  const tryWrite = () => {
+    localStorage.setItem(activeKey, serialized);
     localStorage.setItem(`localUpdatedAt_${uid}`, new Date().toISOString());
+  };
+
+  try {
+    tryWrite();
     return true;
   } catch (e) {
+    // Attempt to reclaim space from stale admin impersonation temp caches
+    try {
+      const returnAdminName = localStorage.getItem('admin_return_username') || 'admin';
+      const adminKey = `tahfidz_data_${returnAdminName}`;
+      const tempKeys: string[] = JSON.parse(localStorage.getItem('admin_impersonated_temp_keys') || '[]');
+      if (Array.isArray(tempKeys) && tempKeys.length > 0) {
+        const remaining: string[] = [];
+        for (const k of tempKeys) {
+          if (k !== activeKey && k !== adminKey && k !== 'tahfidz_data_admin' && k !== 'tahfidz_data_default') {
+            localStorage.removeItem(k);
+          } else {
+            remaining.push(k);
+          }
+        }
+        localStorage.setItem('admin_impersonated_temp_keys', JSON.stringify(remaining));
+        tryWrite();
+        return true;
+      }
+    } catch (retryErr) {
+      console.error('Storage retry error:', retryErr);
+    }
     console.error('Storage error:', e);
     return false;
   }
@@ -130,10 +159,10 @@ const generateId = () => {
 export const storage = {
   // Institution
   getInstitution: () => getRawData().institution,
-  updateInstitution: (updates: Partial<DataSchema['institution']>) => {
+  updateInstitution: (updates: Partial<DataSchema['institution']>): boolean => {
     const data = getRawData();
     data.institution = { ...data.institution, ...updates };
-    saveRawData(data);
+    return saveRawData(data);
   },
 
   // Halaqoh
@@ -374,28 +403,67 @@ export const storage = {
   },
   importData: (json: string) => {
     try {
-      const data = safeJsonParse(json);
+      let data = safeJsonParse(json);
       
       if (!data || typeof data !== 'object') {
         throw new Error('Data bukan merupakan objek JSON yang valid');
       }
 
-      // Robust mapping: Use defaultData as base and merge safely
+      // Handle Global Backup JSON shape: { "guruA": { institution, students, ... }, ... }
+      if (
+        !data.institution &&
+        !Array.isArray(data.students) &&
+        !Array.isArray(data.halaqoh) &&
+        !Array.isArray(data.groups)
+      ) {
+        const entries = Object.entries(data).filter(
+          ([, v]) => v && typeof v === 'object' && ((v as any).institution || Array.isArray((v as any).students))
+        );
+        if (entries.length > 0) {
+          const curUid = CURRENT_USER.trim().replace(/\s+/g, '_').toLowerCase();
+          const matched = entries.find(
+            ([k]) => k.trim().replace(/\s+/g, '_').toLowerCase() === curUid
+          );
+          if (matched) {
+            data = matched[1];
+          } else if (entries.length === 1) {
+            data = entries[0][1];
+          } else {
+            throw new Error('File backup global berisi banyak guru dan tidak cocok dengan akun yang sedang aktif.');
+          }
+        } else {
+          throw new Error('Format JSON tidak dikenali sebagai backup data Tahfidz.');
+        }
+      }
+
+      // Support profile-only JSON imports without wiping existing students/halaqoh/deposits
+      const isProfileOnly =
+        Boolean(data.institution && typeof data.institution === 'object') &&
+        !Array.isArray(data.halaqoh) &&
+        !Array.isArray(data.groups) &&
+        !Array.isArray(data.students) &&
+        !Array.isArray(data.daily_deposits) &&
+        !Array.isArray(data.deposits);
+
+      const baseExisting = isProfileOnly ? getRawData() : JSON.parse(JSON.stringify(defaultData));
+
+      // Robust mapping: Use defaultData (or existing if profile-only) as base and merge safely
       const validatedData: DataSchema = {
         institution: {
           ...defaultData.institution,
+          ...(isProfileOnly ? baseExisting.institution : {}),
           ...(data.institution || {})
         },
         halaqoh: Array.isArray(data.halaqoh) ? data.halaqoh : 
-                 (Array.isArray(data.groups) ? data.groups : []), // Support legacy keys if any
-        students: Array.isArray(data.students) ? data.students : [],
+                 (Array.isArray(data.groups) ? data.groups : (isProfileOnly ? baseExisting.halaqoh : [])),
+        students: Array.isArray(data.students) ? data.students : (isProfileOnly ? baseExisting.students : []),
         daily_deposits: Array.isArray(data.daily_deposits) ? data.daily_deposits : 
-                        (Array.isArray(data.deposits) ? data.deposits : []),
-        exams_ummi: Array.isArray(data.exams_ummi) ? data.exams_ummi : [],
-        exams_hafalan: Array.isArray(data.exams_hafalan) ? data.exams_hafalan : [],
-        monthly_recaps: Array.isArray(data.monthly_recaps) ? data.monthly_recaps : [],
-        report_notes: Array.isArray(data.report_notes) ? data.report_notes : [],
-        active_days: (data.active_days && typeof data.active_days === 'object') ? data.active_days : {}
+                        (Array.isArray(data.deposits) ? data.deposits : (isProfileOnly ? baseExisting.daily_deposits : [])),
+        exams_ummi: Array.isArray(data.exams_ummi) ? data.exams_ummi : (isProfileOnly ? baseExisting.exams_ummi : []),
+        exams_hafalan: Array.isArray(data.exams_hafalan) ? data.exams_hafalan : (isProfileOnly ? baseExisting.exams_hafalan : []),
+        monthly_recaps: Array.isArray(data.monthly_recaps) ? data.monthly_recaps : (isProfileOnly ? baseExisting.monthly_recaps : []),
+        report_notes: Array.isArray(data.report_notes) ? data.report_notes : (isProfileOnly ? baseExisting.report_notes : []),
+        active_days: (data.active_days && typeof data.active_days === 'object') ? data.active_days : (isProfileOnly ? baseExisting.active_days : {})
       };
 
       // Ensure critical institution fields are never empty strings if they were provided as such

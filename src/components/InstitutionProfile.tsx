@@ -22,6 +22,7 @@ export default function InstitutionProfile() {
     report_date: '',
     logo: '',
     watermark: '',
+    watermark_mts: '',
     principal_signature: '',
     coordinator_signature: '',
     principal_signature_mts: '',
@@ -52,6 +53,7 @@ export default function InstitutionProfile() {
         report_date: (data as any).report_date || '',
         logo: data.logo || '',
         watermark: data.watermark || '',
+        watermark_mts: data.watermark_mts || '',
         principal_signature: data.principal_signature || '',
         coordinator_signature: data.coordinator_signature || '',
         principal_signature_mts: data.principal_signature_mts || '',
@@ -68,42 +70,79 @@ export default function InstitutionProfile() {
     fetchProfile();
   }, []);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, field: 'logo' | 'watermark' | 'principal_signature' | 'coordinator_signature' | 'logo_mts' | 'principal_signature_mts' | 'coordinator_signature_mts') => {
+  type ImageField =
+    | 'logo'
+    | 'watermark'
+    | 'watermark_mts'
+    | 'principal_signature'
+    | 'coordinator_signature'
+    | 'logo_mts'
+    | 'principal_signature_mts'
+    | 'coordinator_signature_mts';
+
+  const encodeCompactImage = (img: HTMLImageElement, maxDim: number): string => {
+    const drawAtSize = (limit: number) => {
+      let width = img.width;
+      let height = img.height;
+      if (width > height) {
+        if (width > limit) {
+          height = Math.max(1, Math.round(height * (limit / width)));
+          width = limit;
+        }
+      } else {
+        if (height > limit) {
+          width = Math.max(1, Math.round(width * (limit / height)));
+          height = limit;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return { canvas, hasAlpha: false };
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+
+      let hasAlpha = false;
+      try {
+        const pixels = ctx.getImageData(0, 0, width, height).data;
+        for (let i = 3; i < pixels.length; i += 16) {
+          if (pixels[i] < 250) {
+            hasAlpha = true;
+            break;
+          }
+        }
+      } catch {
+        hasAlpha = true;
+      }
+      return { canvas, hasAlpha };
+    };
+
+    const { canvas, hasAlpha } = drawAtSize(maxDim);
+    if (!hasAlpha) {
+      return canvas.toDataURL('image/jpeg', 0.82);
+    }
+    let pngUrl = canvas.toDataURL('image/png');
+    if (pngUrl.length > 220000) {
+      const smaller = drawAtSize(Math.min(220, maxDim));
+      pngUrl = smaller.canvas.toDataURL('image/png');
+    }
+    return pngUrl;
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, field: ImageField) => {
     const input = e.target;
     const file = input.files?.[0];
     if (!file) return;
 
+    const maxDim = field.includes('watermark') ? 400 : field.includes('logo') ? 300 : 320;
     const reader = new FileReader();
     reader.onloadend = () => {
       const result = reader.result as string;
       if (!result) return;
       const img = new Image();
       img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const MAX_WIDTH = 512;
-        const MAX_HEIGHT = 512;
-        let width = img.width;
-        let height = img.height;
-
-        if (width > height) {
-          if (width > MAX_WIDTH) {
-            height = Math.round(height * (MAX_WIDTH / width));
-            width = MAX_WIDTH;
-          }
-        } else {
-          if (height > MAX_HEIGHT) {
-            width = Math.round(width * (MAX_HEIGHT / height));
-            height = MAX_HEIGHT;
-          }
-        }
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.clearRect(0, 0, width, height);
-          ctx.drawImage(img, 0, 0, width, height);
-        }
-        const dataUrl = canvas.toDataURL('image/png', 0.85);
+        const dataUrl = encodeCompactImage(img, maxDim);
         setProfile(prev => ({ ...prev, [field]: dataUrl }));
       };
       img.onerror = () => {
@@ -116,50 +155,55 @@ export default function InstitutionProfile() {
     input.value = '';
   };
 
-  const handleClearImage = (field: 'logo' | 'watermark' | 'principal_signature' | 'coordinator_signature' | 'logo_mts' | 'principal_signature_mts' | 'coordinator_signature_mts') => {
+  const handleClearImage = (field: ImageField) => {
     setProfile(prev => ({ ...prev, [field]: '' }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
-    storage.updateInstitution(profile);
-    
-    try {
-        const username = localStorage.getItem('current_username') || 'guru';
-        const myData = storage.exportData();
-        const compressedData = LZString.compressToBase64(myData);
-        const CHUNK_SIZE = 800000;
-        const numChunks = Math.ceil(compressedData.length / CHUNK_SIZE);
-        const usernameId = username.replace(/\s+/g, '_').toLowerCase();
-
-        const batch = writeBatch(db);
-        for (let i = 0; i < numChunks; i++) {
-           const chunkDoc = doc(db, `syncs/${usernameId}/chunks`, `chunk_${i}`);
-           batch.set(chunkDoc, {
-               chunkData: compressedData.substring(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE),
-               chunkIndex: i
-           });
-        }
-
-        const nowIso = new Date().toISOString();
-        localStorage.setItem('localUpdatedAt', nowIso);
-        localStorage.setItem(`localUpdatedAt_${usernameId}`, nowIso);
-
-        batch.set(doc(db, 'syncs', usernameId), {
-           username,
-           isCompressed: true,
-           isChunked: true,
-           numChunks,
-           updatedAt: nowIso
-        }, { merge: true });
-        await batch.commit();
-        alert('Profil lembaga berhasil diperbarui!');
-    } catch (err) {
-        console.error('Failed to sync profile', err);
-        alert('Profil tersimpan lokal, namun gagal disinkronkan. Mohon coba lagi.');
+    const saved = storage.updateInstitution(profile);
+    if (!saved) {
+      alert('Gagal menyimpan perubahan profil karena memori penyimpanan perangkat penuh. Gunakan gambar dengan ukuran lebih kecil atau hapus gambar yang tidak diperlukan.');
+      setIsSaving(false);
+      return;
     }
-    
+
+    try {
+      const username = localStorage.getItem('current_username') || 'guru';
+      const myData = storage.exportData();
+      const compressedData = LZString.compressToBase64(myData);
+      const CHUNK_SIZE = 800000;
+      const numChunks = Math.ceil(compressedData.length / CHUNK_SIZE);
+      const usernameId = username.trim().replace(/\s+/g, '_').toLowerCase();
+
+      const batch = writeBatch(db);
+      for (let i = 0; i < numChunks; i++) {
+        const chunkDoc = doc(db, `syncs/${usernameId}/chunks`, `chunk_${i}`);
+        batch.set(chunkDoc, {
+          chunkData: compressedData.substring(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE),
+          chunkIndex: i
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      localStorage.setItem('localUpdatedAt', nowIso);
+      localStorage.setItem(`localUpdatedAt_${usernameId}`, nowIso);
+
+      batch.set(doc(db, 'syncs', usernameId), {
+        username,
+        isCompressed: true,
+        isChunked: true,
+        numChunks,
+        updatedAt: nowIso
+      }, { merge: true });
+      await batch.commit();
+      alert('Profil lembaga berhasil diperbarui & disinkronkan!');
+    } catch (err) {
+      console.error('Failed to sync profile', err);
+      alert('Profil tersimpan di perangkat ini, namun gagal disinkronkan ke server. Pastikan koneksi internet aktif lalu coba lagi.');
+    }
+
     setIsSaving(false);
     window.location.reload(); // Reload to apply theme changes globally
   };
@@ -468,9 +512,9 @@ export default function InstitutionProfile() {
               </div>
             </div>
 
-            <div className="space-y-4 min-w-0 md:col-span-2">
-              <div className="flex items-center justify-between gap-2 max-w-md">
-                <label htmlFor="upload-watermark" className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">Watermark Rapor</label>
+            <div className="space-y-4 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="upload-watermark" className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">Watermark Rapor & Rekap (SD/Umum)</label>
                 {profile.watermark && (
                   <button
                     type="button"
@@ -481,15 +525,45 @@ export default function InstitutionProfile() {
                   </button>
                 )}
               </div>
-              <div className="flex items-center gap-4 min-w-0 max-w-md">
+              <div className="flex items-center gap-4 min-w-0">
                 <div className="w-24 h-24 shrink-0 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden p-1">
-                  {profile.watermark ? <img src={profile.watermark} alt="Watermark" className="w-full h-full object-contain opacity-50" /> : <Upload className="text-stone-300" />}
+                  {profile.watermark ? <img src={profile.watermark} alt="Watermark SD" className="w-full h-full object-contain opacity-50" /> : <Upload className="text-stone-300" />}
                 </div>
                 <input
                   id="upload-watermark"
                   type="file"
                   accept="image/*"
                   onChange={e => handleFileUpload(e, 'watermark')}
+                  className={cn(
+                    "w-full min-w-0 text-xs text-stone-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
+                    `file:${theme.lightBg} file:${theme.lightText} hover:file:opacity-80`
+                  )}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-4 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="upload-watermark-mts" className="text-xs font-bold text-stone-400 uppercase tracking-wider ml-1">Watermark Rapor & Rekap (Tsanawiyah/MTS)</label>
+                {profile.watermark_mts && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearImage('watermark_mts')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-500 hover:text-red-700"
+                  >
+                    <Trash2 size={12} /> Hapus
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-24 h-24 shrink-0 bg-white border-2 border-dashed border-stone-200 rounded-2xl flex items-center justify-center overflow-hidden p-1">
+                  {profile.watermark_mts ? <img src={profile.watermark_mts} alt="Watermark MTS" className="w-full h-full object-contain opacity-50" /> : <Upload className="text-stone-300" />}
+                </div>
+                <input
+                  id="upload-watermark-mts"
+                  type="file"
+                  accept="image/*"
+                  onChange={e => handleFileUpload(e, 'watermark_mts')}
                   className={cn(
                     "w-full min-w-0 text-xs text-stone-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-bold cursor-pointer",
                     `file:${theme.lightBg} file:${theme.lightText} hover:file:opacity-80`

@@ -408,6 +408,7 @@ export default function App() {
                     <button 
                       onClick={async () => {
                         const username = localStorage.getItem('current_username') || 'guru';
+                        let cloudSaved = false;
                         try {
                            const btn = document.getElementById('btn-kembali-admin');
                            if (btn) btn.innerText = 'Menyimpan...';
@@ -443,26 +444,30 @@ export default function App() {
                            }, { merge: true });
 
                            await batch.commit();
-                        } catch (e) {
+                           cloudSaved = true;
+                        } catch (e: any) {
                            console.error(e);
+                           alert(`Peringatan: Data tersimpan lokal di perangkat ini, namun gagal disinkronkan ke server (${e?.message || 'Koneksi terputus'}).`);
                         }
                         
                         const returnAdminName = localStorage.getItem('admin_return_username') || 'admin';
                         localStorage.removeItem('admin_return_username');
 
-                        // Clean up temporary impersonated cache key so Admin localStorage never hits 5MB quota
+                        // Clean up temporary impersonation cache key only after cloud commit succeeded
                         const impersonatedKey = `tahfidz_data_${username}`;
-                        try {
-                          const tempKeys: string[] = JSON.parse(localStorage.getItem('admin_impersonated_temp_keys') || '[]');
-                          if (Array.isArray(tempKeys) && tempKeys.includes(impersonatedKey) && impersonatedKey !== `tahfidz_data_${returnAdminName}`) {
-                            localStorage.removeItem(impersonatedKey);
-                            localStorage.setItem(
-                              'admin_impersonated_temp_keys',
-                              JSON.stringify(tempKeys.filter((k) => k !== impersonatedKey))
-                            );
+                        if (cloudSaved) {
+                          try {
+                            const tempKeys: string[] = JSON.parse(localStorage.getItem('admin_impersonated_temp_keys') || '[]');
+                            if (Array.isArray(tempKeys) && tempKeys.includes(impersonatedKey) && impersonatedKey !== `tahfidz_data_${returnAdminName}`) {
+                              localStorage.removeItem(impersonatedKey);
+                              localStorage.setItem(
+                                'admin_impersonated_temp_keys',
+                                JSON.stringify(tempKeys.filter((k) => k !== impersonatedKey))
+                              );
+                            }
+                          } catch {
+                            // ignore cleanup error
                           }
-                        } catch {
-                          // ignore cleanup error
                         }
 
                         setCurrentUser(returnAdminName);

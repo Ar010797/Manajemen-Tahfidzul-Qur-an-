@@ -796,6 +796,7 @@ export default function ReportCard() {
   const instCoordinatorSig = isMts
     ? (institution?.coordinator_signature_mts || institution?.coordinator_signature || '')
     : (institution?.coordinator_signature || '');
+  const instWatermark = isMts && institution?.watermark_mts ? institution.watermark_mts : institution?.watermark;
 
   return (
     <div className="flex flex-col lg:grid lg:grid-cols-12 gap-8 font-sans">
@@ -1155,10 +1156,10 @@ export default function ReportCard() {
                   <div className="flex justify-center w-full min-w-max">
                     <div id="report-card-preview" className="p-[15mm] pt-[20mm] pb-[15mm] relative bg-white flex flex-col items-center justify-start" style={{ width: '210mm', minHeight: '297mm', fontFamily: "'Outfit', 'Inter', sans-serif", color: '#000000', boxSizing: 'border-box' }}>
                     {/* Watermark */}
-                  {institution?.watermark && (
+                  {instWatermark && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none" style={{ opacity: 0.1, backgroundColor: 'transparent', zIndex: 0 }}>
                       <img 
-                        src={institution.watermark} 
+                        src={instWatermark} 
                         alt="" 
                         crossOrigin="anonymous"
                         className="w-[120mm] h-[120mm] object-contain" 
